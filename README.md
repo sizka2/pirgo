@@ -96,3 +96,7 @@ web/app.js       web front-end (draws each frame on a <canvas>)
 web/style.css
 test/smoke.js    npm test
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
