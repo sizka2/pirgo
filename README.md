@@ -2,6 +2,8 @@
 
 Animated ASCII art of the sea, seen by someone standing on a rocky shore. Swells appear at the horizon, roll toward you, break into foam and throw spray off the rocks at your feet. It runs in a terminal or on a static website.
 
+**Live demo:** https://sizka2.github.io/pirgo/
+
 Nothing in pirgo is a pre-made loop. A seeded random stream picks the shoreline: the rocks along the bottom of the screen, its inlets and a few small rocks just offshore. After that, everything moves on its own:
 
 - **Swells** spawn just beyond the first row of sea below the horizon, at random intervals. Most are small or medium; big ones are rarer (about one in seven) and mostly arrive in *sets*, following slow noise. Each crest is a slightly wavy line that slows as it approaches. Big swells carry whitecaps from the moment they appear: in colour these use the normal wave characters drawn in white. Near the horizon only a few short, dim flecks show; as the wave comes in they grow, whiten and join up into a line along the crest. Bigger waves break further out and leave a short trail of foam. A swell is only removed once its whole crest has slid under the rocks and off the bottom of the screen.
@@ -59,7 +61,7 @@ When output goes to a pipe or file, pirgo prints a single plain frame and exits 
 
 ## Web
 
-The repository root is a static site. Open `index.html` directly (it works over `file://`), or serve the folder:
+The repository root is a static site, published with GitHub Pages at https://sizka2.github.io/pirgo/. Open `index.html` directly (it works over `file://`), or serve the folder:
 
 ```sh
 npm run serve      # http://localhost:8080
