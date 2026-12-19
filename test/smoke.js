@@ -180,6 +180,31 @@ for (const seed of [1, 42, 'cliffs']) {
   assert.ok(sc.flock.some((g, i) => Math.abs(g.x - start[i]) > 0.05), 'gulls should move');
 }
 
+// sky: on by default; off clears the clouds, leaving only sun-coloured dots around the sun
+{
+  const cloudy = Pirgo.createScene({ seed: 42, cols: 100, rows: 30, sun: true });
+  const clear = Pirgo.createScene({ seed: 42, cols: 100, rows: 30, sun: true, sky: false, sunHue: 214 });
+  assert.strictEqual(cloudy.sky, true);
+  cloudy.step(0.5); clear.step(0.5);
+  const fc = clear.render(), sky = Pirgo.toLines(fc).slice(0, clear.hRow).join('');
+  assert.ok(/^[ .o@]+$/.test(sky), 'a clear sky holds only the sun and dots');
+  const sunX = clear.sunU * 100, sunY = clear.hRow * (1 - clear.sunUp), sunR = Math.max(1.6, 100 * 0.022);
+  let dots = 0;
+  for (let i = 0; i < clear.hRow * 100; i++) {
+    if (fc.chars[i] !== 46) continue;
+    dots++;
+    const x = i % 100, y = (i / 100) | 0, dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;
+    assert.ok(Math.sqrt(dx * dx + dy * dy) / sunR < 6, 'dots stay around the sun');
+    assert.ok((fc.colors[i] & 255) > (fc.colors[i] >> 16), 'dots take the sun\'s colour');
+  }
+  assert.ok(dots > 5, 'a clear sky should show dots around the sun');
+  clear.setSun(false);
+  assert.ok(/^ +$/.test(Pirgo.toLines(clear.render()).slice(0, clear.hRow).join('')), 'no sun, no clouds: an empty sky');
+  clear.setSky(true); clear.setSun(true); clear.setSunHue(cloudy.sunHue);
+  cloudy.step(0.1); clear.step(0.1);
+  assert.deepStrictEqual(Pirgo.toLines(clear.render()), Pirgo.toLines(cloudy.render()), 'turning the sky back on restores the clouds');
+}
+
 // text seeds work
 assert.strictEqual(Pirgo.seedFrom('cliffs'), Pirgo.seedFrom('cliffs'));
 

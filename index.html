@@ -25,6 +25,7 @@
   <input type="range" id="fps" min="1" max="60" step="1" value="24">
 
   <label class="check"><input type="checkbox" id="color" checked> Coloured text</label>
+  <label class="check" title="Clouds in the sky (k)"><input type="checkbox" id="sky" checked> Sky</label>
   <label class="check"><input type="checkbox" id="sun" checked> Sun</label>
   <label for="sunHue">Sun colour <output id="sunHueOut"></output></label>
   <input type="range" id="sunHue" class="hue" min="0" max="359" step="1" value="34">
@@ -41,7 +42,7 @@
     <button type="button" id="pause" title="Pause (space)">pause</button>
     <button type="button" id="share" title="Copy a link with these settings">copy link</button>
   </div>
-  <p class="keys">keys: + − fps · [ ] resolution · c colour · s sun · m MLG · g gulls · space pause · r reseed · h hide</p>
+  <p class="keys">keys: + − fps · [ ] resolution · c colour · k sky · s sun · m MLG · g gulls · space pause · r reseed · h hide</p>
 </form>
 <button type="button" id="show" title="Show controls (h)" hidden>controls</button>
 

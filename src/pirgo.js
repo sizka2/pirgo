@@ -225,6 +225,8 @@
      *                                      by default the seed picks one from pinkish red to yellow (350°–45°)
      * @param {boolean} [opts.mlg=false]    MLG mode: the sun's hue turns 30° every second
      * @param {boolean} [opts.gulls=false]  a small flock of gulls wheeling over the sea
+     * @param {boolean} [opts.sky=true]     the overcast cloud deck; off leaves a clear sky, with
+     *                                      a scatter of sun-coloured dots around the sun
      */
     constructor(opts) {
       opts = opts || {};
@@ -239,6 +241,7 @@
       this.setSunHue(opts.sunHue);
       this.mlg = !!opts.mlg;
       this.gulls = !!opts.gulls;
+      this.sky = opts.sky == null ? true : !!opts.sky;
       this._initFlock();
       this.rng = mulberry32(this.seed ^ 0x9e3779b9);
       this.t = 0;
@@ -340,6 +343,7 @@
       this.nRipple = noiseCache(N);                        // background ripple on the sea
       this.nFoam = noiseCache(N);                          // foam texture
       this.nGlint = noiseCache(N);                         // sun glints
+      this.nTwinkle = noiseCache(N);                       // dots around the sun in a clear sky
       this.rockTone = new Uint8Array(N);                  // rock glyph/colour never change: cache them
       this.rockCol = new Int32Array(N);
       for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
@@ -595,6 +599,12 @@
       this.skyT = NaN;                                    // redraw the sky now
     }
 
+    /** Show the clouds (on), or clear the sky, leaving a scatter of sun-coloured dots around the sun (off). */
+    setSky(on) {
+      this.sky = !!on;
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
     /** MLG mode: while on, the sun's hue turns 30° every second. */
     setMlg(on) { this.mlg = !!on; }
 
@@ -617,6 +627,26 @@
     }
 
     // ----------------------------------------------------------- render ---
+
+    /**
+     * One sky cell with the clouds off: the sun's disc, unclouded, and around it a scatter of
+     * dots in the sun's colour, dense next to the disc and thinning out, the way the clouds
+     * there catch its light. The dots twinkle slowly.
+     */
+    _clearSkyCell(i, x, y, sunX, sunY, sunR, put) {
+      const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;  // cells are about twice as tall as wide
+      const d = Math.sqrt(dx * dx + dy * dy) / sunR;
+      if (d < 1) { put(i, d < 0.55 ? SUN_CORE : SUN_RIM, d < 0.55 ? this.sunCoreCol : this.sunCol); return; }
+      if (d < 6) {
+        const glow = Math.exp(-(d - 1) * (d - 1) / 4);     // the same falloff as the glow on the clouds
+        const twinkle = noise3c(this.nTwinkle, i, this.seed + 96, x * 0.9, y * 1.7, this.t * 0.25);
+        if (hash3(this.seed + 97, x, y, 0) < 0.7 * glow && twinkle > 0.3) {
+          put(i, SKY[1], mixRgb(SKY_RAMP[0], this.sunCol, 0.35 + 0.6 * glow));
+          return;
+        }
+      }
+      put(i, SKY[0]);
+    }
 
     /** Rasterise the current state. Returns {cols, rows, chars, colors} (reused between calls). */
     render() {
@@ -681,6 +711,11 @@
           for (let x = 0; x < cols; x++) {
             const i = y * cols + x;
             if (y === hRow - 1) { put(i, SKY[0]); continue; } // keep a clear row above the horizon
+            if (!this.sky) {                                 // clear sky: only the sun, ringed with dots
+              if (this.sun) this._clearSkyCell(i, x, y, sunX, sunY, sunR, put);
+              else put(i, SKY[0]);
+              continue;
+            }
             const u = (x + 0.5) / cols;
             const n = fbm3(s + 90, (u - 0.5) * depth * 1.4 - t * 0.02, depth * 1.1, t * 0.02, 3);
             // an S-curve keeps cloud edges defined; a fine grain breaks up flat areas

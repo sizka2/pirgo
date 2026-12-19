@@ -16,6 +16,7 @@ Options
       --color           coloured output (default when the terminal supports it)
       --no-color        plain text output
       --color-mode <m>  truecolor | 256                                  (default: auto)
+      --no-sky          clear sky: no clouds, just dots around the sun      (default: clouds)
       --no-sun          hide the sun and its shimmer on the water          (default: shown)
       --sun-hue <deg>   colour of the sun and its shimmer, as a hue 0–359  (default: the seed's own,
                         pinkish red to yellow)
@@ -31,6 +32,7 @@ Keys while running
   c         toggle colour          space    pause
   r         new random seed        h        toggle status line
   s         toggle sun             g        toggle gulls
+  k         toggle sky (clouds)
   m         toggle MLG
   q         quit
 `;
@@ -38,7 +40,7 @@ Keys while running
 // ------------------------------------------------------------------ args --
 
 function parseArgs(argv) {
-  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sun: true, sunHue: null, mlg: false, gulls: true };
+  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: true, sun: true, sunHue: null, mlg: false, gulls: true };
   const need = (i, name) => {
     if (i + 1 >= argv.length) fail(`missing value for ${name}`);
     return argv[i + 1];
@@ -67,6 +69,8 @@ function parseArgs(argv) {
         o.colorMode = m; break;
       }
       case '--no-status': o.status = false; break;
+      case '--sky': o.sky = true; break;
+      case '--no-sky': o.sky = false; break;
       case '--sun': o.sun = true; break;
       case '--no-sun': o.sun = false; break;
       case '--sun-hue': o.sunHue = num(need(i, a), a); i++; break;
@@ -109,6 +113,7 @@ const state = {
   colorMode: opts.colorMode || detectColorMode(),
   paused: false,
   status: opts.status && interactive,
+  sky: opts.sky,
   sun: opts.sun,
   mlg: opts.mlg,
   gulls: opts.gulls,
@@ -123,7 +128,7 @@ function gridSize() {
 }
 
 let size = gridSize();
-let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls });
+let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls });
 
 function frameLines() {
   const frame = scene.render();
@@ -151,7 +156,7 @@ let measured = state.fps;
 function statusLine() {
   if (flash && Date.now() < flashUntil) return flash;
   const res = opts.cols || opts.rows ? `${size.cols}x${size.rows}` : `${Math.round(state.scale * 100)}% ${size.cols}x${size.rows}`;
-  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sun ${state.sun ? 'on' : 'off'} [s]   gulls ${state.gulls ? 'on' : 'off'} [g]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
+  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   gulls ${state.gulls ? 'on' : 'off'} [g]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
     `   ${state.paused ? 'paused' : 'pause'} [space]   seed ${scene.seed} [r]   hide [h]   quit [q]`;
 }
 
@@ -204,8 +209,9 @@ function onKey(key) {
     case ' ': state.paused = !state.paused; break;
     case 'g': case 'G': state.gulls = !state.gulls; scene.setGulls(state.gulls); say(`gulls ${state.gulls ? 'on' : 'off'}`); break;
     case 'm': case 'M': state.mlg = !state.mlg; scene.setMlg(state.mlg); say(`MLG ${state.mlg ? 'on' : 'off'}`); break;
+    case 'k': case 'K': state.sky = !state.sky; scene.setSky(state.sky); say(`sky ${state.sky ? 'on' : 'off'}`); break;
     case 's': case 'S': state.sun = !state.sun; scene.setSun(state.sun); say(`sun ${state.sun ? 'on' : 'off'}`); break;
-    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls }); needClear = true; say(`seed ${scene.seed}`); break;
+    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls }); needClear = true; say(`seed ${scene.seed}`); break;
     case 'h': case 'H': state.status = !state.status; relayout(); break;
     default: return;
   }

@@ -9,7 +9,7 @@
 
   const $ = (id) => document.getElementById(id);
   const screen = $('screen'), ctx = screen.getContext('2d'), panel = $('panel'), showBtn = $('show');
-  const scaleIn = $('scale'), fpsIn = $('fps'), colorIn = $('color'), sunIn = $('sun'), gullsIn = $('gulls'), seedIn = $('seed');
+  const scaleIn = $('scale'), fpsIn = $('fps'), colorIn = $('color'), sunIn = $('sun'), skyIn = $('sky'), gullsIn = $('gulls'), seedIn = $('seed');
   const sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg');
   const scaleOut = $('scaleOut'), fpsOut = $('fpsOut'), pauseBtn = $('pause');
 
@@ -23,6 +23,7 @@
     scale: num('scale', 1, 0.25, 3),
     fps: Math.round(num('fps', 24, 1, 60)),
     color: params.get('color') !== '0' && params.get('color') !== 'false',
+    sky: params.get('sky') !== '0' && params.get('sky') !== 'false',        // clouds: on unless the URL turns them off
     sun: params.get('sun') !== '0' && params.get('sun') !== 'false',        // on unless the URL turns it off
     sunHue: params.has('sunHue') ? Math.round(num('sunHue', 0, 0, 359)) : null,   // null: the seed's own hue
     mlg: params.get('mlg') === '1' || params.get('mlg') === 'true',
@@ -144,7 +145,7 @@
 
   // a new seed brings its own sun colour, unless a hue was given (from the URL, at start)
   function newScene(seed, sunHue) {
-    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sun: state.sun, sunHue: sunHue, mlg: state.mlg, gulls: state.gulls });
+    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, sun: state.sun, sunHue: sunHue, mlg: state.mlg, gulls: state.gulls });
     sunHueIn.value = Math.round(scene.sunHue) % 360;
     updateLabels();
     state.seed = seed === '' ? String(scene.seed) : seed;
@@ -209,6 +210,13 @@
     draw();
   }
 
+  function setSky(on) {
+    state.sky = on;
+    skyIn.checked = on;
+    scene.setSky(on);
+    draw();
+  }
+
   function setSun(on) {
     state.sun = on;
     sunIn.checked = on;
@@ -251,7 +259,7 @@
   }
 
   function shareUrl() {
-    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sun: state.sun ? 1 : 0, gulls: state.gulls ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
+    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, sun: state.sun ? 1 : 0, gulls: state.gulls ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
     const hue = Math.round(scene.sunHue) % 360;
     if (hue !== scene.defaultSunHue) p.set('sunHue', hue);   // only when it differs from the seed's own
     return location.href.split(/[?#]/)[0] + '?' + p.toString();
@@ -260,6 +268,7 @@
   scaleIn.addEventListener('input', () => setScale(parseFloat(scaleIn.value)));
   fpsIn.addEventListener('input', () => setFps(parseFloat(fpsIn.value)));
   colorIn.addEventListener('change', () => setColor(colorIn.checked));
+  skyIn.addEventListener('change', () => setSky(skyIn.checked));
   sunIn.addEventListener('change', () => setSun(sunIn.checked));
   sunHueIn.addEventListener('input', () => setSunHue(parseFloat(sunHueIn.value)));
   mlgIn.addEventListener('change', () => setMlg(mlgIn.checked));
@@ -287,6 +296,7 @@
       case ']': setScale(state.scale + 0.1); break;
       case '[': setScale(state.scale - 0.1); break;
       case 'c': case 'C': setColor(!state.color); break;
+      case 'k': case 'K': setSky(!state.sky); break;
       case 's': case 'S': setSun(!state.sun); break;
       case 'g': case 'G': setGulls(!state.gulls); break;
       case 'm': case 'M': setMlg(!state.mlg); break;
@@ -308,6 +318,7 @@
   scaleIn.value = state.scale;
   fpsIn.value = state.fps;
   colorIn.checked = state.color;
+  skyIn.checked = state.sky;
   sunIn.checked = state.sun;
   mlgIn.checked = state.mlg;
   gullsIn.checked = state.gulls;
