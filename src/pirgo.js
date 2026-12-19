@@ -70,6 +70,38 @@
     return y0 + (y1 - y0) * w;
   }
 
+  // noise3 is a blend between two planes of z. Where x and y stay fixed for a screen cell and
+  // only z moves with time, each cell keeps its two planes and they are rehashed only when z
+  // crosses a whole number (every few seconds), not every frame. Same arithmetic, same result.
+  function noisePlane(s, x, y, zi) {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const c0 = hash3(s, xi, yi, zi), c1 = hash3(s, xi + 1, yi, zi);
+    const c2 = hash3(s, xi, yi + 1, zi), c3 = hash3(s, xi + 1, yi + 1, zi);
+    const x0 = c0 + (c1 - c0) * u, x1 = c2 + (c3 - c2) * u;
+    return x0 + (x1 - x0) * v;
+  }
+
+  /** A per-cell cache for noise3 whose x and y are fixed for each cell. */
+  function noiseCache(n) {
+    return { z: new Float64Array(n).fill(NaN), a: new Float64Array(n), b: new Float64Array(n) };
+  }
+
+  /** noise3(s, x, y, z) for cell i, where x and y must be the same for that cell every time. */
+  function noise3c(c, i, s, x, y, z) {
+    const zi = Math.floor(z), zf = z - zi, w = zf * zf * (3 - 2 * zf);
+    const k = c.z[i];
+    if (k !== zi) {
+      if (k === zi - 1) c.a[i] = c.b[i];                 // time moved on by one plane: reuse it
+      else c.a[i] = noisePlane(s, x, y, zi);
+      c.b[i] = noisePlane(s, x, y, zi + 1);
+      c.z[i] = zi;
+    }
+    const y0 = c.a[i];
+    return y0 + (c.b[i] - y0) * w;
+  }
+
   function fbm1(s, x, oct) {
     let a = 0.5, f = 1, sum = 0, norm = 0;
     for (let i = 0; i < oct; i++) { sum += a * noise1(s + i * 1013, x * f); norm += a; a *= 0.5; f *= 2; }
@@ -129,6 +161,22 @@
   const SUN_COL = rgb(255, 196, 120);                 // warm orange: a low sun behind thin cloud
   const SUN_CORE_COL = rgb(255, 222, 160);            // the brighter centre of the disc
   const GLINT_COL = rgb(250, 206, 140);
+  const SUN_HUE = 34;                                 // the hue (degrees) of the three sun colours above
+  const SUN_HUE_FROM = 350, SUN_HUE_SPAN = 55;        // a seed's own sun: pinkish red (350°) round to yellow (45°)
+  const MLG_SPIN = 30;                                // MLG mode: degrees of hue per second
+
+  /** Rotate a colour's hue by `deg` degrees, keeping its saturation and lightness. */
+  function rotateHue(c, deg) {
+    const r = (c >> 16) / 255, g = ((c >> 8) & 255) / 255, b = (c & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    if (d === 0) return c;
+    let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (((h * 60 + deg) % 360) + 360) % 360;
+    // same lightness and chroma, new hue
+    const x = d * (1 - Math.abs(((h / 60) % 2) - 1)), m = (max + min) / 2 - d / 2;
+    const [r1, g1, b1] = h < 60 ? [d, x, 0] : h < 120 ? [x, d, 0] : h < 180 ? [0, d, x] : h < 240 ? [0, x, d] : h < 300 ? [x, 0, d] : [d, 0, x];
+    return rgb(Math.round((r1 + m) * 255), Math.round((g1 + m) * 255), Math.round((b1 + m) * 255));
+  }
   const ROCK_RAMP = gradient([[42, 40, 39], [56, 53, 51], [70, 66, 62], [86, 81, 76]], 24);
   const SHORE_RAMP = gradient([[132, 124, 114], [156, 147, 135], [180, 171, 158]], 16);
   const SPRAY_RAMP = gradient([[150, 168, 178], [190, 204, 212], [222, 230, 234], [248, 250, 251]], 24);
@@ -173,6 +221,9 @@
      * @param {number} [opts.rows=24]
      * @param {number} [opts.warmup=3]      seconds simulated up front so the sea starts busy
      * @param {boolean} [opts.sun=false]    a faint sun in the sky, with shimmer on the water below it
+     * @param {number}  [opts.sunHue]       hue of the sun and its reflection, in degrees (0–359);
+     *                                      by default the seed picks one from pinkish red to yellow (350°–45°)
+     * @param {boolean} [opts.mlg=false]    MLG mode: the sun's hue turns 30° every second
      * @param {boolean} [opts.gulls=false]  a small flock of gulls wheeling over the sea
      */
     constructor(opts) {
@@ -184,6 +235,9 @@
       this.sunU = 0.25 + 0.5 * sr();                      // across the screen
       this.sunUp = 0.35 + 0.3 * sr();                     // height above the horizon, as a share of the sky
       this.sunVis = 1;
+      this.defaultSunHue = Math.round(SUN_HUE_FROM + SUN_HUE_SPAN * sr()) % 360;   // after the position: those stay put
+      this.setSunHue(opts.sunHue);
+      this.mlg = !!opts.mlg;
       this.gulls = !!opts.gulls;
       this._initFlock();
       this.rng = mulberry32(this.seed ^ 0x9e3779b9);
@@ -281,7 +335,12 @@
       this.skyCh = new Uint8Array(N);
       this.skyCol = new Uint32Array(N);
       this.skyT = NaN;
-      this.rockTone = new Uint8Array(N);                   // rock glyph/colour never change: cache them
+      // time-varying noise at fixed cell positions (see noise3c)
+      this.nGrain = noiseCache(N);                         // sky grain
+      this.nRipple = noiseCache(N);                        // background ripple on the sea
+      this.nFoam = noiseCache(N);                          // foam texture
+      this.nGlint = noiseCache(N);                         // sun glints
+      this.rockTone = new Uint8Array(N);                  // rock glyph/colour never change: cache them
       this.rockCol = new Int32Array(N);
       for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
         const i = y * cols + x;
@@ -349,6 +408,7 @@
       dt = Math.min(dt, 2);
       const n = Math.ceil(dt / (1 / 30));
       for (let i = 0; i < n; i++) this._tick(dt / n);
+      if (this.mlg) this._hue(this.sunHue + MLG_SPIN * dt);   // the sky catches up at its next redraw, within 0.1 s
     }
 
     _tick(dt) {
@@ -535,6 +595,27 @@
       this.skyT = NaN;                                    // redraw the sky now
     }
 
+    /** MLG mode: while on, the sun's hue turns 30° every second. */
+    setMlg(on) { this.mlg = !!on; }
+
+    /**
+     * Set the hue (degrees, 0–359) of the sun and its reflection on the water.
+     * Leave it out to go back to this seed's own hue (scene.defaultSunHue).
+     */
+    setSunHue(deg) {
+      deg = deg == null || deg === '' ? NaN : Number(deg);
+      this._hue(isFinite(deg) ? Math.round(deg) : this.defaultSunHue);
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
+    _hue(deg) {
+      this.sunHue = ((deg % 360) + 360) % 360;
+      const shift = this.sunHue - SUN_HUE;
+      this.sunCol = rotateHue(SUN_COL, shift);
+      this.sunCoreCol = rotateHue(SUN_CORE_COL, shift);
+      this.glintCol = rotateHue(GLINT_COL, shift);
+    }
+
     // ----------------------------------------------------------- render ---
 
     /** Rasterise the current state. Returns {cols, rows, chars, colors} (reused between calls). */
@@ -542,6 +623,7 @@
       const { cols, rows, hRow, rock, rockTop, wash, dens, swells } = this;
       const active = this._active || (this._active = []);
       const sunCol = this.sunU * cols;
+      const { sunCol: SUN_COL, sunCoreCol: SUN_CORE_COL, glintCol: GLINT_COL } = this;   // hued by setSunHue
       if (!this._rot || this._rot[0].length < swells.length) {
         const m = Math.max(64, swells.length * 2);
         this._rot = [new Float64Array(m), new Float64Array(m), new Float64Array(m), new Float64Array(m)];
@@ -602,7 +684,7 @@
             const u = (x + 0.5) / cols;
             const n = fbm3(s + 90, (u - 0.5) * depth * 1.4 - t * 0.02, depth * 1.1, t * 0.02, 3);
             // an S-curve keeps cloud edges defined; a fine grain breaks up flat areas
-            const grain = noise3(s + 95, x * 0.9, y * 1.7, t * 0.08) - 0.5;
+            const grain = noise3c(this.nGrain, i, s + 95, x * 0.9, y * 1.7, t * 0.08) - 0.5;
             const lit = smoothstep(0.42, 0.72, n) + grain * 0.24;
             const tn = SKY[n < 0.36 ? 0 : n < 0.45 ? 1 : n < 0.56 ? 2 : n < 0.7 ? 3 : 4];
             let col = shade(SKY_RAMP, lit * 0.94);
@@ -669,7 +751,7 @@
             continue;
           }
           const X = ((x + 0.5) / cols - 0.5) * zm * 1.6;
-          let val = 0.3 * noise3(s + 20, X * 0.12, zm * 0.25, t * 0.6);   // background ripple
+          let val = 0.3 * noise3c(this.nRipple, i, s + 20, X * 0.12, zm * 0.25, t * 0.6);   // background ripple
           // near the horizon one row spans a lot of sea; a crest only covers part of it
           const cover = Math.min(1, Math.sqrt(16 / (zf - zn)));
           let foam = 0, cap = 0;
@@ -699,7 +781,7 @@
             continue;
           }
           let white = -1;                                   // how far this cell is into foam
-          if (foam > 0.05) white = foam * 0.6 - noise3(s + 30, X * 0.5, zm * 0.7, t * 0.4) + 0.3;
+          if (foam > 0.05) white = foam * 0.6 - noise3c(this.nFoam, i, s + 30, X * 0.5, zm * 0.7, t * 0.4) + 0.3;
           if (white > 0.55 && foam > 0.8) { put(i, FOAM[1], shade(FOAM_RAMP, 0.85 + (white - 0.55))); continue; }
           if (white > 0.32) { put(i, FOAM[0], shade(FOAM_RAMP, 0.25 + (white - 0.32) * 2)); continue; }
           if (white > 0.2) { put(i, FLECK, shade(FOAM_RAMP, (white - 0.2) * 2)); continue; }
@@ -709,7 +791,7 @@
           if (this.sun) {
             const dx = (x + 0.5 - sunCol) / (cols * (0.012 + 0.07 * (y - hRow) / (rows - hRow)));
             if (dx * dx < 6) {
-              const tw = noise3(s + 110, X * 0.8, zm * 1.4, t * 2.4);     // fast flicker
+              const tw = noise3c(this.nGlint, i, s + 110, X * 0.8, zm * 1.4, t * 2.4);     // fast flicker
               glint = smoothstep(0.56, 0.82, tw + 0.25 * val) * Math.exp(-dx * dx) * this.sunVis;
               if (glint > 0.15 && k < 2) k = 2;                // a glint shows even on flat water
             }

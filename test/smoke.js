@@ -105,6 +105,63 @@ for (const seed of [1, 42, 'cliffs']) {
   assert.deepStrictEqual(Pirgo.toLines(on.render()), Pirgo.toLines(off.render()), 'turning the sun off restores the scene');
 }
 
+// sun hue: recolours the disc and its shimmer, and changes nothing else
+{
+  const a = Pirgo.createScene({ seed: 42, cols: 90, rows: 28, sun: true, sunHue: 34 });
+  const b = Pirgo.createScene({ seed: 42, cols: 90, rows: 28, sun: true, sunHue: 214 });
+  assert.strictEqual(a.sunCol, 0xffc478, 'hue 34 is the original orange');
+  assert.strictEqual(b.sunHue, 214);
+  const blue = (c) => (c & 255) > (c >> 16);
+  assert.ok(blue(b.sunCol) && blue(b.sunCoreCol) && blue(b.glintCol), 'hue 214 should give a blue sun and shimmer');
+  let changedSea = 0;
+  for (let f = 0; f < 40; f++) {
+    a.step(0.1); b.step(0.1);
+    const fa = a.render(), la = Pirgo.toLines(fa), ca = Array.from(fa.colors);
+    const fb = b.render();
+    assert.deepStrictEqual(Pirgo.toLines(fb), la, 'hue must not change any characters');
+    for (let i = (b.hRow + 1) * 90; i < ca.length; i++) if (fb.colors[i] !== ca[i]) changedSea++;
+  }
+  assert.ok(changedSea > 0, 'the reflection on the water should take the new hue');
+  b.setSunHue(34);
+  a.step(0.1); b.step(0.1);
+  const ca = Array.from(a.render().colors);
+  assert.deepStrictEqual(Array.from(b.render().colors), ca, 'setting the hue back restores the original colours');
+  b.setSunHue(-10); assert.strictEqual(b.sunHue, 350, 'hue wraps around');
+}
+
+// each seed picks its own sun hue, from pinkish red (350°) round to yellow (45°), without moving anything else
+{
+  const hues = new Set();
+  for (let seed = 0; seed < 300; seed++) {
+    const sc = Pirgo.createScene({ seed, cols: 20, rows: 10, warmup: 0 });
+    assert.ok(sc.sunHue >= 350 || sc.sunHue <= 45, 'seed hue out of range: ' + sc.sunHue);
+    assert.strictEqual(sc.sunHue, sc.defaultSunHue);
+    assert.strictEqual(Pirgo.createScene({ seed, cols: 20, rows: 10, warmup: 0 }).sunHue, sc.sunHue, 'same seed, same hue');
+    hues.add(sc.sunHue);
+  }
+  assert.ok(hues.size > 30, 'seeds should give a spread of hues');
+  const sc = Pirgo.createScene({ seed: 7, cols: 20, rows: 10, warmup: 0, sunHue: 200 });
+  sc.setSunHue();
+  assert.strictEqual(sc.sunHue, sc.defaultSunHue, 'setSunHue() with no hue returns to the seed\'s own');
+}
+
+// MLG: the hue turns 30° a second, whatever the frame rate, and stops when turned off
+{
+  const a = Pirgo.createScene({ seed: 3, cols: 60, rows: 20, sun: true, sunHue: 0, mlg: true });
+  const b = Pirgo.createScene({ seed: 3, cols: 60, rows: 20, sun: true, sunHue: 0 });
+  for (let f = 0; f < 60; f++) a.step(1 / 60);
+  assert.ok(Math.abs(a.sunHue - 30) < 1e-6, 'one second of MLG should add 30°, got ' + a.sunHue);
+  b.setMlg(true);
+  for (let f = 0; f < 5; f++) b.step(0.2);
+  assert.ok(Math.abs(b.sunHue - 30) < 1e-6, 'MLG speed should not depend on frame rate');
+  for (let f = 0; f < 11; f++) a.step(1);
+  assert.ok(Math.abs(a.sunHue) < 1e-6 || Math.abs(a.sunHue - 360) < 1e-6, 'hue wraps after a full turn');
+  a.setMlg(false);
+  const h = a.sunHue;
+  a.step(1);
+  assert.strictEqual(a.sunHue, h, 'MLG off stops the spin');
+}
+
 // gulls: optional, stay in the sky, keep flying, and never draw over the horizon or the sea
 {
   const sc = Pirgo.createScene({ seed: 'cliffs', cols: 100, rows: 30, gulls: true });

@@ -25,8 +25,11 @@
   <input type="range" id="fps" min="1" max="60" step="1" value="24">
 
   <label class="check"><input type="checkbox" id="color" checked> Coloured text</label>
-  <label class="check"><input type="checkbox" id="sun"> Sun</label>
-  <label class="check"><input type="checkbox" id="gulls"> Gulls</label>
+  <label class="check"><input type="checkbox" id="sun" checked> Sun</label>
+  <label for="sunHue">Sun colour <output id="sunHueOut"></output></label>
+  <input type="range" id="sunHue" class="hue" min="0" max="359" step="1" value="34">
+  <label class="check" title="The sun's colour turns 30° every second (m)"><input type="checkbox" id="mlg"> MLG</label>
+  <label class="check"><input type="checkbox" id="gulls" checked> Gulls</label>
 
   <label for="seed">Seed</label>
   <div class="row">
@@ -38,7 +41,7 @@
     <button type="button" id="pause" title="Pause (space)">pause</button>
     <button type="button" id="share" title="Copy a link with these settings">copy link</button>
   </div>
-  <p class="keys">keys: + − fps · [ ] resolution · c colour · s sun · g gulls · space pause · r reseed · h hide</p>
+  <p class="keys">keys: + − fps · [ ] resolution · c colour · s sun · m MLG · g gulls · space pause · r reseed · h hide</p>
 </form>
 <button type="button" id="show" title="Show controls (h)" hidden>controls</button>
 

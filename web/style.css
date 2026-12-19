@@ -54,6 +54,36 @@ output { color: var(--accent); font-variant-numeric: tabular-nums; }
 input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0 0 4px; }
 input[type="checkbox"] { accent-color: var(--accent); }
 
+/* the sun colour slider: its track shows the colours it picks */
+input[type="range"].hue {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  margin: 3px 0 7px;
+  border-radius: 5px;
+  background: linear-gradient(to right,
+    hsl(0, 100%, 74%), hsl(60, 100%, 74%), hsl(120, 100%, 74%), hsl(180, 100%, 74%),
+    hsl(240, 100%, 74%), hsl(300, 100%, 74%), hsl(359, 100%, 74%));
+  cursor: pointer;
+}
+input[type="range"].hue::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--thumb, #ffc478);
+  border: 2px solid #f4f8fb;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+input[type="range"].hue::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--thumb, #ffc478);
+  border: 2px solid #f4f8fb;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
 input[type="text"] {
   flex: 1;
   min-width: 0;

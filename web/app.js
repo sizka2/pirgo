@@ -10,6 +10,7 @@
   const $ = (id) => document.getElementById(id);
   const screen = $('screen'), ctx = screen.getContext('2d'), panel = $('panel'), showBtn = $('show');
   const scaleIn = $('scale'), fpsIn = $('fps'), colorIn = $('color'), sunIn = $('sun'), gullsIn = $('gulls'), seedIn = $('seed');
+  const sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg');
   const scaleOut = $('scaleOut'), fpsOut = $('fpsOut'), pauseBtn = $('pause');
 
   // ---- settings: defaults, overridable from the URL (?scale=1.5&fps=30&color=0&seed=abc)
@@ -22,8 +23,10 @@
     scale: num('scale', 1, 0.25, 3),
     fps: Math.round(num('fps', 24, 1, 60)),
     color: params.get('color') !== '0' && params.get('color') !== 'false',
-    sun: params.get('sun') === '1' || params.get('sun') === 'true',
-    gulls: params.get('gulls') === '1' || params.get('gulls') === 'true',
+    sun: params.get('sun') !== '0' && params.get('sun') !== 'false',        // on unless the URL turns it off
+    sunHue: params.has('sunHue') ? Math.round(num('sunHue', 0, 0, 359)) : null,   // null: the seed's own hue
+    mlg: params.get('mlg') === '1' || params.get('mlg') === 'true',
+    gulls: params.get('gulls') !== '0' && params.get('gulls') !== 'false',
     // respect reduced-motion: start on a still frame, the play button starts it
     paused: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
     seed: params.get('seed') || '',
@@ -33,32 +36,117 @@
   let cols = 0, rows = 0, lineH = 0, cw = 0, fontPx = 0, ox = 0, oy = 0;
   let last = 0, nextDue = 0, measured = state.fps;
 
-  // ---- layout: resolution works by changing the font size, so more characters fit the window.
-  // Frames are drawn on a canvas: far cheaper than rebuilding thousands of coloured spans.
-  function setFont() {
-    ctx.font = fontPx + 'px ' + FONT;
-    ctx.textBaseline = 'middle';
-  }
+  // ---- glyph renderer
+  // Each printable character is drawn once, in white, into an atlas. The glyphs of the current
+  // frame live on an offscreen "mask" canvas that is kept between frames: only cells whose
+  // character changed are redrawn there (a few dozen a frame at 60 fps), as cheap image copies.
+  // Colour goes on in one step: the frame's colours become a tiny image, one pixel per cell,
+  // stretched over the grid and kept only where there is ink ('source-in').
+  function createGlyphRenderer(canvas, font, bg) {
+    const ctx = canvas.getContext('2d');
+    const atlas = document.createElement('canvas'), actx = atlas.getContext('2d');
+    const mask = document.createElement('canvas'), mctx = mask.getContext('2d');
+    const tint = document.createElement('canvas'), tctx = tint.getContext('2d');
+    const srcX = new Int32Array(128), srcY = new Int32Array(128);
+    const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+    let cols = 0, rows = 0, cellW = 0, cellH = 0, gx = 0, gy = 0;
+    let colX = null, rowY = null, shown = null, img = null, px = null;
 
+    /** Sizes are in CSS pixels; the renderer works in device pixels. A cell should be whole device pixels. */
+    function setup(o) {
+      cols = o.cols; rows = o.rows;
+      cellW = Math.max(1, Math.round(o.cw * o.dpr)); cellH = Math.max(1, Math.round(o.lineH * o.dpr));
+      gx = Math.round(o.ox * o.dpr); gy = Math.round(o.oy * o.dpr);
+      atlas.width = cellW * 16; atlas.height = cellH * 6;    // printable ASCII, 16 to a row
+      actx.font = o.fontPx * o.dpr + 'px ' + font;
+      actx.textBaseline = 'middle';
+      actx.fillStyle = '#fff';
+      for (let c = 33; c < 127; c++) {
+        const k = c - 33;
+        srcX[c] = (k % 16) * cellW; srcY[c] = Math.floor(k / 16) * cellH;
+        actx.save();
+        actx.beginPath(); actx.rect(srcX[c], srcY[c], cellW, cellH); actx.clip();   // a glyph stays in its cell
+        actx.fillText(String.fromCharCode(c), srcX[c], srcY[c] + cellH / 2);
+        actx.restore();
+      }
+      colX = new Int32Array(cols); rowY = new Int32Array(rows);
+      for (let x = 0; x < cols; x++) colX[x] = gx + x * cellW;
+      for (let y = 0; y < rows; y++) rowY[y] = gy + y * cellH;
+      mask.width = canvas.width; mask.height = canvas.height; // (also clears it)
+      shown = new Uint8Array(cols * rows).fill(32);         // what the mask holds: blank
+      tint.width = cols; tint.height = rows;
+      img = tctx.createImageData(cols, rows);
+      px = new Uint32Array(img.data.buffer);
+    }
+
+    /** Draw a frame. plain: a CSS colour for every glyph, or null to use the frame's colours. */
+    function draw(chars, colors, plain) {
+      // 1. bring the mask up to date, cell by cell, where the character changed
+      for (let y = 0, i = 0; y < rows; y++) {
+        const dy = rowY[y];
+        for (let x = 0; x < cols; x++, i++) {
+          const ch = chars[i];
+          if (ch === shown[i]) continue;
+          shown[i] = ch;
+          mctx.clearRect(colX[x], dy, cellW, cellH);
+          if (ch > 32 && ch < 127) mctx.drawImage(atlas, srcX[ch], srcY[ch], cellW, cellH, colX[x], dy, cellW, cellH);
+        }
+      }
+      // 2. glyphs → screen, 3. colour them, 4. background behind
+      const W = canvas.width, H = canvas.height;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'copy';
+      ctx.drawImage(mask, 0, 0);
+      ctx.globalCompositeOperation = 'source-in';
+      if (plain) {
+        ctx.fillStyle = plain;
+        ctx.fillRect(0, 0, W, H);
+      } else {
+        const n = cols * rows;
+        if (littleEndian) for (let i = 0; i < n; i++) { const c = colors[i]; px[i] = 0xff000000 | ((c & 255) << 16) | (c & 0xff00) | (c >>> 16); }
+        else for (let i = 0; i < n; i++) px[i] = ((colors[i] << 8) | 255) >>> 0;
+        tctx.putImageData(img, 0, 0);
+        ctx.imageSmoothingEnabled = false;             // hard edges: one colour per cell
+        ctx.drawImage(tint, 0, 0, cols, rows, gx, gy, cols * cellW, rows * cellH);
+      }
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    return { setup, draw };
+  }
+  // ---- end glyph renderer
+
+  const renderer = createGlyphRenderer(screen, FONT, BG);
+
+  // ---- layout: resolution works by changing the font size, so more characters fit the window.
   function layout() {
     const W = window.innerWidth, H = window.innerHeight, dpr = window.devicePixelRatio || 1;
     screen.width = Math.round(W * dpr);
     screen.height = Math.round(H * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fontPx = BASE_FONT_PX / state.scale;
     lineH = fontPx * LINE_HEIGHT;
-    setFont();
+    ctx.font = fontPx + 'px ' + FONT;
     cw = ctx.measureText('M'.repeat(100)).width / 100 || fontPx * 0.6;
+    // cells are whole device pixels, so every glyph is copied to an exact pixel, evenly spaced
+    cw = Math.max(1, Math.round(cw * dpr)) / dpr;
+    lineH = Math.max(1, Math.round(lineH * dpr)) / dpr;
     cols = Math.max(8, Math.floor(W / cw));
     rows = Math.max(4, Math.floor(H / lineH));
-    ox = Math.max(0, (W - cols * cw) / 2);             // centre the grid in the window
-    oy = Math.max(0, (H - rows * lineH) / 2);
+    ox = Math.round(Math.max(0, (W - cols * cw) / 2) * dpr) / dpr;   // centre the grid in the window
+    oy = Math.round(Math.max(0, (H - rows * lineH) / 2) * dpr) / dpr;
+    renderer.setup({ cols, rows, cw, lineH, ox, oy, fontPx, dpr });
     if (scene) scene.resize(cols, rows);
     updateLabels();
   }
 
-  function newScene(seed) {
-    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sun: state.sun, gulls: state.gulls });
+  // a new seed brings its own sun colour, unless a hue was given (from the URL, at start)
+  function newScene(seed, sunHue) {
+    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sun: state.sun, sunHue: sunHue, mlg: state.mlg, gulls: state.gulls });
+    sunHueIn.value = Math.round(scene.sunHue) % 360;
+    updateLabels();
     state.seed = seed === '' ? String(scene.seed) : seed;
     seedIn.value = state.seed;
   }
@@ -72,32 +160,7 @@
 
   function draw() {
     const { chars, colors } = scene.render();
-    ctx.fillStyle = BG;
-    ctx.fillRect(0, 0, screen.width, screen.height);
-    if (!state.color) ctx.fillStyle = PLAIN;
-    let style = '';
-    for (let y = 0; y < rows; y++) {
-      const row = y * cols, cy = oy + (y + 0.5) * lineH;
-      let x = 0;
-      while (x < cols) {
-        if (chars[row + x] === 32) { x++; continue; }
-        // one run: nearby cells of (nearly) the same colour, spaces included
-        const x0 = x, c0 = colors[row + x];
-        let end = x + 1;
-        for (x++; x < cols; x++) {
-          const ch = chars[row + x];
-          if (ch === 32) continue;
-          if (state.color && !Pirgo.similarColor(colors[row + x], c0)) break;
-          end = x + 1;
-        }
-        x = end;
-        if (state.color) {
-          const s = cssColor(c0);
-          if (s !== style) { ctx.fillStyle = s; style = s; }
-        }
-        ctx.fillText(String.fromCharCode.apply(null, chars.subarray(row + x0, row + end)), ox + x0 * cw, cy);
-      }
-    }
+    renderer.draw(chars, colors, state.color ? null : PLAIN);
   }
 
   function frame(now) {
@@ -111,6 +174,7 @@
     if (dt > 0) measured = measured * 0.9 + (1 / dt) * 0.1;
     if (state.paused) return;
     scene.step(dt);
+    if (state.mlg) { sunHueIn.value = Math.round(scene.sunHue) % 360; updateLabels(); }
     draw();
   }
 
@@ -118,6 +182,10 @@
   function updateLabels() {
     scaleOut.textContent = '×' + state.scale.toFixed(2) + ' · ' + cols + '×' + rows;
     fpsOut.textContent = state.fps;
+    if (scene) {
+      sunHueOut.textContent = (Math.round(scene.sunHue) % 360) + '°';
+      sunHueIn.style.setProperty('--thumb', cssColor(scene.sunCol));
+    }
     pauseBtn.textContent = state.paused ? 'play' : 'pause';
   }
 
@@ -148,6 +216,21 @@
     draw();
   }
 
+  function setSunHue(v) {
+    scene.setSunHue(v);
+    sunHueIn.value = scene.sunHue;
+    updateLabels();
+    if (!state.sun) setSun(true);                      // picking a colour for a hidden sun would do nothing
+    else draw();
+  }
+
+  function setMlg(on) {
+    state.mlg = on;
+    mlgIn.checked = on;
+    scene.setMlg(on);
+    if (on && !state.sun) setSun(true);               // a spinning hue on a hidden sun would do nothing
+  }
+
   function setGulls(on) {
     state.gulls = on;
     gullsIn.checked = on;
@@ -168,7 +251,9 @@
   }
 
   function shareUrl() {
-    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sun: state.sun ? 1 : 0, gulls: state.gulls ? 1 : 0, seed: state.seed });
+    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sun: state.sun ? 1 : 0, gulls: state.gulls ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
+    const hue = Math.round(scene.sunHue) % 360;
+    if (hue !== scene.defaultSunHue) p.set('sunHue', hue);   // only when it differs from the seed's own
     return location.href.split(/[?#]/)[0] + '?' + p.toString();
   }
 
@@ -176,6 +261,8 @@
   fpsIn.addEventListener('input', () => setFps(parseFloat(fpsIn.value)));
   colorIn.addEventListener('change', () => setColor(colorIn.checked));
   sunIn.addEventListener('change', () => setSun(sunIn.checked));
+  sunHueIn.addEventListener('input', () => setSunHue(parseFloat(sunHueIn.value)));
+  mlgIn.addEventListener('change', () => setMlg(mlgIn.checked));
   gullsIn.addEventListener('change', () => setGulls(gullsIn.checked));
   seedIn.addEventListener('change', () => { newScene(seedIn.value.trim()); draw(); });
   $('reseed').addEventListener('click', () => { newScene(''); draw(); });
@@ -202,6 +289,7 @@
       case 'c': case 'C': setColor(!state.color); break;
       case 's': case 'S': setSun(!state.sun); break;
       case 'g': case 'G': setGulls(!state.gulls); break;
+      case 'm': case 'M': setMlg(!state.mlg); break;
       case ' ': if (e.target.tagName === 'BUTTON') return; togglePause(); break;
       case 'r': case 'R': newScene(''); draw(); break;
       case 'h': case 'H': togglePanel(); break;
@@ -221,9 +309,10 @@
   fpsIn.value = state.fps;
   colorIn.checked = state.color;
   sunIn.checked = state.sun;
+  mlgIn.checked = state.mlg;
   gullsIn.checked = state.gulls;
   layout();
-  newScene(state.seed);
+  newScene(state.seed, state.sunHue);
   updateLabels();
   draw();
   requestAnimationFrame(frame);
