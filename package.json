@@ -1,0 +1,25 @@
+{
+  "name": "pirgo",
+  "version": "0.5.0",
+  "description": "Customisable, procedurally generated ASCII animation of waves rolling in from the horizon and crashing on a rocky shore, for the terminal and the web.",
+  "main": "src/pirgo.js",
+  "bin": {
+    "pirgo": "bin/pirgo.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "web/",
+    "index.html"
+  ],
+  "scripts": {
+    "start": "node bin/pirgo.js",
+    "serve": "npx --yes http-server . -p 8080 -c-1",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=14"
+  },
+  "keywords": ["ascii", "ascii-art", "animation", "waves", "ocean", "terminal", "procedural"],
+  "license": "MIT"
+}

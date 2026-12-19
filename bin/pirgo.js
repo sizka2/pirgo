@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+'use strict';
+
+const Pirgo = require('../src/pirgo.js');
+
+const HELP = `pirgo ${Pirgo.VERSION} — procedurally generated ASCII seascape: waves rolling in from the horizon
+and crashing on the rocks at your feet
+
+Usage: pirgo [options]
+
+Options
+  -s, --scale <n>       resolution as a fraction of the terminal, 0.1–1   (default 1)
+      --cols <n>        fixed width in characters (overrides --scale)
+      --rows <n>        fixed height in characters (overrides --scale)
+  -f, --fps <n>         frames per second, 1–60                          (default 20)
+      --color           coloured output (default when the terminal supports it)
+      --no-color        plain text output
+      --color-mode <m>  truecolor | 256                                  (default: auto)
+      --sun             show a faint sun, with shimmer on the water        (default off)
+      --gulls           show a small flock of gulls in the sky             (default off)
+      --seed <value>    seed for the coastline and weather (number or text)
+      --frames <n>      render n frames then exit
+      --no-status       hide the status line
+  -h, --help            show this help
+
+Keys while running
+  + / -     fps up / down          ] / [    resolution up / down
+  c         toggle colour          space    pause
+  r         new random seed        h        toggle status line
+  s         toggle sun             g        toggle gulls
+  q         quit
+`;
+
+// ------------------------------------------------------------------ args --
+
+function parseArgs(argv) {
+  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sun: false, gulls: false };
+  const need = (i, name) => {
+    if (i + 1 >= argv.length) fail(`missing value for ${name}`);
+    return argv[i + 1];
+  };
+  const num = (v, name) => {
+    const n = Number(v);
+    if (!isFinite(n)) fail(`${name} expects a number, got "${v}"`);
+    return n;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    let a = argv[i], val;
+    const eq = a.indexOf('=');
+    if (a.startsWith('--') && eq > 0) { val = a.slice(eq + 1); a = a.slice(0, eq); argv.splice(i + 1, 0, val); }
+    switch (a) {
+      case '-s': case '--scale': o.scale = num(need(i, a), a); i++; break;
+      case '-f': case '--fps': o.fps = num(need(i, a), a); i++; break;
+      case '--cols': o.cols = Math.round(num(need(i, a), a)); i++; break;
+      case '--rows': o.rows = Math.round(num(need(i, a), a)); i++; break;
+      case '--frames': o.frames = Math.round(num(need(i, a), a)); i++; break;
+      case '--seed': o.seed = need(i, a); i++; break;
+      case '--color': case '--colour': o.color = true; break;
+      case '--no-color': case '--no-colour': o.color = false; break;
+      case '--color-mode': case '--colour-mode': {
+        const m = need(i, a); i++;
+        if (m !== 'truecolor' && m !== '256') fail('--color-mode must be truecolor or 256');
+        o.colorMode = m; break;
+      }
+      case '--no-status': o.status = false; break;
+      case '--sun': o.sun = true; break;
+      case '--no-sun': o.sun = false; break;
+      case '--gulls': o.gulls = true; break;
+      case '--no-gulls': o.gulls = false; break;
+      case '-h': case '--help': process.stdout.write(HELP); process.exit(0); break;
+      default: fail(`unknown option ${a}`);
+    }
+  }
+  o.scale = clamp(o.scale, 0.1, 1);
+  o.fps = clamp(o.fps, 1, 60);
+  return o;
+}
+
+function fail(msg) {
+  process.stderr.write(`pirgo: ${msg}\nTry pirgo --help\n`);
+  process.exit(1);
+}
+
+function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+
+function detectColorMode() {
+  const ct = (process.env.COLORTERM || '').toLowerCase();
+  if (ct.includes('truecolor') || ct.includes('24bit')) return 'truecolor';
+  if (process.env.WT_SESSION || process.env.TERM_PROGRAM === 'vscode' || process.env.TERM_PROGRAM === 'iTerm.app') return 'truecolor';
+  return '256';
+}
+
+// ------------------------------------------------------------------ main --
+
+const opts = parseArgs(process.argv.slice(2));
+const out = process.stdout;
+const interactive = !!out.isTTY;
+const state = {
+  scale: opts.scale,
+  fps: opts.fps,
+  color: opts.color != null ? opts.color : interactive && !process.env.NO_COLOR,
+  colorMode: opts.colorMode || detectColorMode(),
+  paused: false,
+  status: opts.status && interactive,
+  sun: opts.sun,
+  gulls: opts.gulls,
+};
+
+function gridSize() {
+  const termCols = out.columns || 80;
+  const termRows = Math.max(4, (out.rows || 24) - (state.status ? 1 : 0));
+  const cols = opts.cols || Math.max(8, Math.round(termCols * state.scale));
+  const rows = opts.rows || Math.max(4, Math.round(termRows * state.scale));
+  return { termCols, termRows, cols, rows };
+}
+
+let size = gridSize();
+let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sun: state.sun, gulls: state.gulls });
+
+function frameLines() {
+  const frame = scene.render();
+  return state.color ? Pirgo.toAnsiLines(frame, state.colorMode) : Pirgo.toLines(frame);
+}
+
+// Not a terminal (piped / redirected): print a single frame and exit.
+if (!interactive && opts.frames == null) {
+  out.write(frameLines().join('\n') + '\n');
+  process.exit(0);
+}
+
+// ------------------------------------------------------------ animation --
+
+const ESC = '\x1b[';
+let cleared = false;
+let needClear = true;
+let flash = '';
+let flashUntil = 0;
+let framesLeft = opts.frames;
+let timer = null;
+let last = process.hrtime.bigint();
+let measured = state.fps;
+
+function statusLine() {
+  if (flash && Date.now() < flashUntil) return flash;
+  const res = opts.cols || opts.rows ? `${size.cols}x${size.rows}` : `${Math.round(state.scale * 100)}% ${size.cols}x${size.rows}`;
+  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sun ${state.sun ? 'on' : 'off'} [s]   gulls ${state.gulls ? 'on' : 'off'} [g]` +
+    `   ${state.paused ? 'paused' : 'pause'} [space]   seed ${scene.seed} [r]   hide [h]   quit [q]`;
+}
+
+function draw() {
+  let buf = '';
+  if (needClear) { buf += ESC + '0m' + ESC + '2J'; needClear = false; }
+  const lines = frameLines();
+  const offX = Math.max(0, Math.floor((size.termCols - size.cols) / 2));
+  const offY = Math.max(0, Math.floor((size.termRows - size.rows) / 2));
+  const maxRows = Math.min(lines.length, size.termRows);
+  for (let y = 0; y < maxRows; y++) buf += ESC + (offY + y + 1) + ';' + (offX + 1) + 'H' + lines[y];
+  if (state.status) {
+    const text = statusLine().slice(0, size.termCols - 1);
+    buf += ESC + (size.termRows + 1) + ';1H' + ESC + '0m' + ESC + '2K' + (state.color ? ESC + '2m' : '') + text + ESC + '0m';
+  }
+  out.write(buf);
+}
+
+function relayout() {
+  size = gridSize();
+  scene.resize(size.cols, size.rows);
+  needClear = true;
+}
+
+function loop() {
+  const start = process.hrtime.bigint();
+  const dt = Number(start - last) / 1e9;
+  last = start;
+  if (dt > 0) measured = measured * 0.9 + (1 / dt) * 0.1;
+  if (!state.paused) scene.step(dt);
+  draw();
+  if (framesLeft != null && --framesLeft <= 0) return quit();
+  const spent = Number(process.hrtime.bigint() - start) / 1e6;
+  timer = setTimeout(loop, Math.max(0, 1000 / state.fps - spent));
+}
+
+function say(msg) {
+  flash = ` ${msg}`;
+  flashUntil = Date.now() + 1500;
+}
+
+function onKey(key) {
+  switch (key) {
+    case 'q': case 'Q': case '\x03': return quit();
+    case '+': case '=': state.fps = Math.min(60, state.fps + (state.fps < 10 ? 1 : 5)); say(`fps ${state.fps}`); break;
+    case '-': case '_': state.fps = Math.max(1, state.fps - (state.fps <= 10 ? 1 : 5)); say(`fps ${state.fps}`); break;
+    case ']': state.scale = Math.min(1, +(state.scale + 0.1).toFixed(2)); relayout(); say(`resolution ${Math.round(state.scale * 100)}%`); break;
+    case '[': state.scale = Math.max(0.1, +(state.scale - 0.1).toFixed(2)); relayout(); say(`resolution ${Math.round(state.scale * 100)}%`); break;
+    case 'c': case 'C': state.color = !state.color; needClear = true; say(`colour ${state.color ? 'on' : 'off'}`); break;
+    case ' ': state.paused = !state.paused; break;
+    case 'g': case 'G': state.gulls = !state.gulls; scene.setGulls(state.gulls); say(`gulls ${state.gulls ? 'on' : 'off'}`); break;
+    case 's': case 'S': state.sun = !state.sun; scene.setSun(state.sun); say(`sun ${state.sun ? 'on' : 'off'}`); break;
+    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sun: state.sun, gulls: state.gulls }); needClear = true; say(`seed ${scene.seed}`); break;
+    case 'h': case 'H': state.status = !state.status; relayout(); break;
+    default: return;
+  }
+  if (state.paused || key === ' ') draw();
+}
+
+function quit() {
+  if (timer) clearTimeout(timer);
+  restore();
+  process.exit(0);
+}
+
+function restore() {
+  if (cleared) return;
+  cleared = true;
+  out.write(ESC + '0m' + ESC + '?25h' + ESC + '?1049l');
+  if (process.stdin.isTTY && process.stdin.setRawMode) process.stdin.setRawMode(false);
+}
+
+out.write(ESC + '?1049h' + ESC + '?25l');
+process.on('exit', restore);
+process.on('SIGINT', quit);
+process.on('SIGTERM', quit);
+process.on('uncaughtException', (err) => { restore(); console.error(err); process.exit(1); });
+out.on('resize', relayout);
+
+if (process.stdin.isTTY && process.stdin.setRawMode) {
+  process.stdin.setRawMode(true);
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (data) => {
+    if (data === '\x1b') return quit();       // bare Esc quits
+    if (data.startsWith('\x1b')) return;      // ignore arrow keys and other escape sequences
+    for (const k of data) onKey(k);
+  });
+}
+
+loop();

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pirgo</title>
+<meta name="claude:search" content="Animated ASCII seascape seen from a rocky shore: swells roll in from a crisp horizon under an overcast sky, break into foam and throw spray off the rocks, drawn in a minimal high-contrast character style and generated procedurally so it never loops. A small control panel sets the character resolution, frames per second, coloured or plain text, and the seed that shapes the coastline. Terminal-style text animation, generative ocean scene.">
+<meta name="description" content="Procedurally generated ASCII seascape: waves rolling in from the horizon and crashing on a rocky shore.">
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="web/style.css">
+</head>
+<body>
+<canvas id="screen" role="img" aria-label="Animated ASCII art of waves crashing on a rocky shore"></canvas>
+
+<form id="panel" autocomplete="off" onsubmit="return false">
+  <div class="head">
+    <strong>pirgo</strong>
+    <button type="button" id="hide" title="Hide controls (h)">hide</button>
+  </div>
+
+  <label for="scale">Resolution <output id="scaleOut"></output></label>
+  <input type="range" id="scale" min="0.25" max="3" step="0.05" value="1">
+
+  <label for="fps">Frames per second <output id="fpsOut"></output></label>
+  <input type="range" id="fps" min="1" max="60" step="1" value="24">
+
+  <label class="check"><input type="checkbox" id="color" checked> Coloured text</label>
+  <label class="check"><input type="checkbox" id="sun"> Sun</label>
+  <label class="check"><input type="checkbox" id="gulls"> Gulls</label>
+
+  <label for="seed">Seed</label>
+  <div class="row">
+    <input type="text" id="seed" spellcheck="false">
+    <button type="button" id="reseed" title="New random seed (r)">new</button>
+  </div>
+
+  <div class="row">
+    <button type="button" id="pause" title="Pause (space)">pause</button>
+    <button type="button" id="share" title="Copy a link with these settings">copy link</button>
+  </div>
+  <p class="keys">keys: + − fps · [ ] resolution · c colour · s sun · g gulls · space pause · r reseed · h hide</p>
+</form>
+<button type="button" id="show" title="Show controls (h)" hidden>controls</button>
+
+<script src="src/pirgo.js"></script>
+<script src="web/app.js"></script>
+</body>
+</html>

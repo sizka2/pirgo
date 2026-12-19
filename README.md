@@ -1,0 +1,98 @@
+# pirgo
+
+Animated ASCII art of the sea, seen by someone standing on a rocky shore. Swells appear at the horizon, roll toward you, break into foam and throw spray off the rocks at your feet. It runs in a terminal or on a static website.
+
+Nothing in pirgo is a pre-made loop. A seeded random stream picks the shoreline: the rocks along the bottom of the screen, its inlets and a few small rocks just offshore. After that, everything moves on its own:
+
+- **Swells** spawn just beyond the first row of sea below the horizon, at random intervals. Most are small or medium; big ones are rarer (about one in seven) and mostly arrive in *sets*, following slow noise. Each crest is a slightly wavy line that slows as it approaches. Big swells carry whitecaps from the moment they appear: in colour these use the normal wave characters drawn in white. Near the horizon only a few short, dim flecks show; as the wave comes in they grow, whiten and join up into a line along the crest. Bigger waves break further out and leave a short trail of foam. A swell is only removed once its whole crest has slid under the rocks and off the bottom of the screen.
+- **Sun** (optional, off by default): a soft orange disc behind the clouds, placed by the seed and dimmed when thick cloud drifts over it. Below it a glitter path of twinkling glints runs down the water, narrow at the horizon and widening toward you, strongest on wave crests; the horizon line brightens slightly beneath it.
+- **Gulls** (optional, off by default): a flock of 4–8 birds following simple boid rules. Each keeps its distance from the others, and steers toward and matches the heading of the neighbours it meets, but only loosely, after a hesitation, and more or less strongly depending on its own sociability. Every so often a gull breaks away and flies its own course for 6–18 seconds before it may rejoin, so the birds form loose, shifting groups with strays rather than one tight flock. They turn back before the top of the screen, the horizon and the sides, mostly glide (`v`) with short bursts of flapping (`v`/`^`), and each keeps its own random shade of purple, from violet to magenta and never too dark.
+- **Spray** is thrown up wherever a crest reaches the rocks, and grows with the square of the wave's size, so small waves throw little. It's made of simple particles: most arc up and fall back, while about a fifth are stray droplets flung off at random angles, often well to the side. It leaves a line of foam at the foot of the stone. The number of particles is capped relative to the screen size.
+- **Clouds** are a dark overcast deck of drifting noise that bunches up toward the horizon. In colour, bright white is used only for cloud highlights.
+
+### How it's drawn
+
+The engine is deliberately small and cheap: about 2 ms a frame at full-window web size.
+
+- **Perspective:** each screen row below the horizon stands for a distance out to sea. A crest is drawn crisply in whichever row it falls in, so far waves become thin lines and near waves grow into wide bands. Where one row spans many metres near the horizon, a crest only partly covers it and is drawn fainter.
+- **Fixed tones, smooth colour:** the picture uses a handful of tones, each with its own glyph, for strong contrast that holds up at low resolution. In colour mode the colour within each tone follows a smooth gradient, so the sky rises from dark grey through lit cloud to white highlights instead of jumping between them. The colour still has defined cloud edges and a fine grain, so the cloud shapes read clearly. The tones are:
+  - sky: ` . - = #`
+  - sea: `` . - ~`` in saturated blue-turquoise (the horizon too), so the water separates clearly from the grey sky
+  - foam: `: o @` (crests whiten first, then fleck, then foam, building up over a few seconds as a wave starts to break)
+  - stone: `# %`
+  - spray: `. : * @`
+- **The two key lines:**
+  - The **horizon** is a single unbroken line that always stays on the same row. The sky row above it is kept clear, and the distant sea below it is drawn in dim tones. Its glyph shows the sea out there: `~` where an incoming crest is standing up (following the wave's shape), `_` in a lull between swells, and `=` when level. Changes come in short runs, never as single-character spikes.
+  - The **shoreline** is the lit top edge of every rock, drawn bright against the dark sea. The foam wash is limited to one row, so it never blurs that edge.
+
+Animation speed does not depend on the frame rate. Changing the FPS changes only how smooth the motion looks.
+
+## Terminal
+
+Requires Node.js 14 or later. There are no dependencies.
+
+```sh
+node bin/pirgo.js                 # or: npm start
+node bin/pirgo.js --scale 0.5 --fps 30 --no-color
+npm link && pirgo --seed cliffs   # install the `pirgo` command globally
+```
+
+| option | meaning | default |
+|---|---|---|
+| `-s, --scale <n>` | resolution as a fraction of the terminal (0.1–1) | `1` |
+| `--cols <n>`, `--rows <n>` | fixed grid size (overrides `--scale`) | |
+| `-f, --fps <n>` | frames per second (1–60) | `20` |
+| `--color` / `--no-color` | coloured or plain text | colour on a TTY, unless `NO_COLOR` is set |
+| `--color-mode <m>` | `truecolor` or `256` | auto-detect |
+| `--sun` | show a faint sun with shimmer on the water | off |
+| `--gulls` | show a small flock of gulls | off |
+| `--seed <value>` | coastline and weather seed (number or text) | random |
+| `--frames <n>` | run n frames, then exit | |
+| `--no-status` | hide the status line | |
+
+Keys: `+`/`-` FPS · `]`/`[` resolution · `c` colour · `s` sun · `g` gulls · `space` pause · `r` new seed · `h` status line · `q` quit.
+
+When output goes to a pipe or file, pirgo prints a single plain frame and exits (`pirgo --cols 100 --rows 30 > shore.txt`).
+
+## Web
+
+The repository root is a static site. Open `index.html` directly (it works over `file://`), or serve the folder:
+
+```sh
+npm run serve      # http://localhost:8080
+```
+
+The control panel sets resolution (×0.25–×3), frames per second (1–60), coloured or plain text, the sun, gulls, and the seed. The page uses the same keys as the terminal. Settings can go in the URL, and **copy link** builds one for you:
+
+```
+index.html?scale=1.5&fps=30&color=0&sun=1&gulls=1&seed=cliffs
+```
+
+On the web, resolution changes the font size, so a higher resolution fits more, smaller characters into the window.
+
+### Embedding the engine elsewhere
+
+`src/pirgo.js` is a UMD module: `require('./src/pirgo.js')` in Node, or `window.Pirgo` after a `<script>` tag.
+
+```js
+const scene = Pirgo.createScene({ seed: 'cliffs', cols: 120, rows: 40, sun: true });  // sun is optional
+scene.setSun(false);               // toggle it at any time
+scene.setGulls(true);              // likewise for the gulls (option: gulls)
+scene.step(1 / 30);                 // advance by real seconds
+const frame = scene.render();       // { cols, rows, chars: Uint8Array, colors: Uint32Array (0xRRGGBB) }
+Pirgo.toLines(frame);               // plain text rows
+Pirgo.toAnsiLines(frame, '256');    // ANSI-coloured rows ('truecolor' | '256')
+Pirgo.toHTML(frame, true);          // HTML for a <pre> (near-identical neighbouring colours share one span)
+scene.resize(200, 60);              // change resolution at any time; the scene is preserved
+```
+
+## Layout
+
+```
+src/pirgo.js     simulation + rendering engine (shared)
+bin/pirgo.js     terminal front-end
+index.html       web page
+web/app.js       web front-end (draws each frame on a <canvas>)
+web/style.css
+test/smoke.js    npm test
+```

@@ -1,0 +1,92 @@
+:root {
+  --bg: #070b12;
+  --fg: #b9c7d6;
+  --panel: rgba(12, 18, 28, 0.86);
+  --line: rgba(150, 175, 200, 0.22);
+  --accent: #7cc6e6;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+}
+
+#screen {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#panel, #show {
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#panel {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  width: 248px;
+  padding: 12px 14px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  backdrop-filter: blur(6px);
+  display: grid;
+  gap: 6px;
+}
+
+#panel[hidden] { display: none; }
+
+.head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+.head strong { font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.08em; color: var(--accent); }
+
+label { display: flex; justify-content: space-between; color: #d7e2ec; }
+label.check { justify-content: flex-start; gap: 8px; align-items: center; margin: 4px 0; cursor: pointer; }
+output { color: var(--accent); font-variant-numeric: tabular-nums; }
+
+input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0 0 4px; }
+input[type="checkbox"] { accent-color: var(--accent); }
+
+input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: #e6eef5;
+  padding: 4px 8px;
+  font: 12px ui-monospace, Consolas, monospace;
+}
+
+.row { display: flex; gap: 6px; }
+.row button { flex: 1; }
+.row input + button { flex: 0 0 auto; }
+
+button {
+  background: rgba(124, 198, 230, 0.12);
+  color: #dcebf4;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { background: rgba(124, 198, 230, 0.24); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.keys { margin: 4px 0 0; font-size: 11px; color: #7f91a3; }
+
+#show {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  opacity: 0.55;
+}
+#show:hover { opacity: 1; }
