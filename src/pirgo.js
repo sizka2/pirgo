@@ -163,7 +163,8 @@
   const GLINT_COL = rgb(250, 206, 140);
   const SUN_HUE = 34;                                 // the hue (degrees) of the three sun colours above
   const SUN_HUE_FROM = 350, SUN_HUE_SPAN = 55;        // a seed's own sun: pinkish red (350°) round to yellow (45°)
-  const MLG_SPIN = 30;                                // MLG mode: degrees of hue per second
+  const MLG_SPIN = 30;
+  const CALM_A_MIN = 0.15, CALM_A_MAX = 0.4;          // swell sizes with waves off (normally 0.3–1)                                // MLG mode: degrees of hue per second
 
   /** Rotate a colour's hue by `deg` degrees, keeping its saturation and lightness. */
   function rotateHue(c, deg) {
@@ -227,6 +228,10 @@
      * @param {boolean} [opts.gulls=false]  a small flock of gulls wheeling over the sea
      * @param {boolean} [opts.sky=true]     the overcast cloud deck; off leaves a clear sky, with
      *                                      a scatter of sun-coloured dots around the sun
+     * @param {boolean} [opts.waves=true]   breaking waves; off keeps the sea calm: it still moves,
+     *                                      but swells stay low and never whiten, break or throw spray
+     * @param {boolean} [opts.rocks=true]   the rocky shore; off leaves open sea down to the bottom of
+     *                                      the screen, where swells roll on without crashing
      */
     constructor(opts) {
       opts = opts || {};
@@ -242,6 +247,9 @@
       this.mlg = !!opts.mlg;
       this.gulls = !!opts.gulls;
       this.sky = opts.sky == null ? true : !!opts.sky;
+      this.waves = opts.waves == null ? true : !!opts.waves;
+      this.rocks = opts.rocks == null ? true : !!opts.rocks;
+      this.surf = this.waves ? 1 : 0;                     // eases to 0 when waves go off: whitecaps, foam, spray
       this._initFlock();
       this.rng = mulberry32(this.seed ^ 0x9e3779b9);
       this.t = 0;
@@ -369,7 +377,8 @@
     _spawnSwell(z) {
       const r = this.rng, e = this._setEnergy();
       // mostly small and medium swells; big ones are rare, and mostly come in sets
-      const A = 0.3 + 0.7 * Math.pow(r(), 3.4 - 1.4 * e);
+      let A = 0.3 + 0.7 * Math.pow(r(), 3.4 - 1.4 * e);
+      if (!this.waves) A = CALM_A_MIN + (CALM_A_MAX - CALM_A_MIN) * (A - 0.3) / 0.7;   // calm: low swells only
       this.swells.push({
         z: z == null ? this.spawnZ : z,
         A,
@@ -392,7 +401,7 @@
       const s = this.seed, drift = this.t * 0.08;
       const patch = 0.7 * noise1(s + 70, X * 0.04 + sw.p * 9 + drift) + 0.3 * noise1(s + 71, X * 0.2 + sw.p * 3 - drift);
       const lo = 0.72 - 0.42 * near;                         // far: only peaks; near: almost the whole crest
-      return smoothstep(0.55, 0.9, sw.A) * smoothstep(lo, lo + 0.12, patch) * (0.45 + 0.55 * near);
+      return smoothstep(0.55, 0.9, sw.A) * smoothstep(lo, lo + 0.12, patch) * (0.45 + 0.55 * near) * this.surf;
     }
 
     _crestZ(sw, X) { return sw.z + sw.b * Math.sin(X * sw.k + sw.p) + sw.tilt * X; }
@@ -423,6 +432,11 @@
       this.nextSwell -= dt;
       if (this.nextSwell <= 0) this._spawnSwell();
 
+      // waves off: the surf dies down over a couple of seconds, and swells already out there settle
+      const calm = Math.min(1, dt * 0.8);
+      this.surf += ((this.waves ? 1 : 0) - this.surf) * calm;
+      if (!this.waves) for (const sw of this.swells) if (sw.A > CALM_A_MAX) sw.A += (CALM_A_MAX - sw.A) * calm;
+
       // swells roll in, slowing as they near the shore
       for (let i = this.swells.length - 1; i >= 0; i--) {
         const sw = this.swells[i];
@@ -437,7 +451,7 @@
           const hz = this.hitZ[x];
           if (!hz) continue;
           const zc = this._crestZ(sw, ((x + 0.5) / cols - 0.5) * hz * 1.6);
-          if (prev[x] > hz && zc <= hz) this._splash(x, sw);
+          if (this.rocks && prev[x] > hz && zc <= hz) this._splash(x, sw);   // (no rocks: nothing to crash on)
           prev[x] = zc;
         }
       }
@@ -466,7 +480,8 @@
 
     _splash(x, sw) {
       const r = this.rng, { cols, rows } = this;
-      const power = sw.A * (sw.z < sw.breakZ ? 1 : 0.6);
+      const power = sw.A * (sw.z < sw.breakZ ? 1 : 0.6) * this.surf;
+      if (power < 0.05) return;                              // a calm sea just laps at the rocks
       this.washTarget[x] = Math.min(1.5, this.washTarget[x] + power);
       const top = this.rockTop[x] / rows;
       // spray grows with the square of the wave's power, so small waves throw little
@@ -590,6 +605,18 @@
       for (const b of birds) { b.x += b.vx * dt; b.y += (b.vy / aspect) * dt; }
     }
 
+    /** Show the rocky shore (on), or open sea to the bottom of the screen with nothing to crash on (off). */
+    setRocks(on) {
+      this.rocks = !!on;
+      if (this.rocks) return;
+      this.particles.length = 0;                          // no rocks, no spray or foam at their foot
+      this.wash.fill(0);
+      this.washTarget.fill(0);
+    }
+
+    /** Breaking waves (on), or a calm sea that still moves but never forms white crests (off). */
+    setWaves(on) { this.waves = !!on; }
+
     /** Show or hide the flock of gulls. */
     setGulls(on) { this.gulls = !!on; }
 
@@ -650,7 +677,7 @@
 
     /** Rasterise the current state. Returns {cols, rows, chars, colors} (reused between calls). */
     render() {
-      const { cols, rows, hRow, rock, rockTop, wash, dens, swells } = this;
+      const { cols, rows, hRow, rock, rockTop, wash, dens, swells, rocks } = this;
       const active = this._active || (this._active = []);
       const sunCol = this.sunU * cols;
       const { sunCol: SUN_COL, sunCoreCol: SUN_CORE_COL, glintCol: GLINT_COL } = this;   // hued by setSunHue
@@ -779,7 +806,7 @@
             const a = sn[j], b = cs[j];
             sn[j] = a * cd[j] + b * sd[j]; cs[j] = b * cd[j] - a * sd[j];
           }
-          if (rock[i]) {
+          if (rocks && rock[i]) {
             // the shoreline: the top edge of every rock is drawn bright
             const rt = this.rockTone[i];
             put(i, rt === 2 ? SHORE : ROCK[rt], this.rockCol[i]);
@@ -806,12 +833,12 @@
             if (brk > 0) {
               brk *= 0.55 + 0.9 * noise1(s + 40, X * 0.15 + sw.p * 7);
               const trail = behind ? Math.exp(-(zm - zc) / (sw.L * 1.2)) : 0;
-              foam = Math.max(foam, Math.min(1, brk) * (g * sw.A + trail * 0.5 * sw.A));
+              foam = Math.max(foam, Math.min(1, brk) * this.surf * (g * sw.A + trail * 0.5 * sw.A));
             }
           }
           // foam washing at the foot of the rocks: one row, so the shoreline stays crisp
           const wv = wash[x];
-          if (y === rockTop[x] - 1 && wv > 0.2) {
+          if (rocks && y === rockTop[x] - 1 && wv > 0.2) {
             put(i, wv > 0.8 ? FOAM[1] : wv > 0.45 ? FOAM[0] : FLECK, shade(FOAM_RAMP, (wv - 0.2) / 1.0));
             continue;
           }
@@ -913,6 +940,88 @@
     return out;
   }
 
+  // ------------------------------------------------- light backgrounds ---
+  // The palette is built for a dark background: the brighter a colour, the more it stands out
+  // (whitecaps, foam, spray, cloud highlights). On a light background that order has to turn
+  // round, or the most important marks vanish. lightInk() keeps each colour's hue but flips its
+  // perceptual lightness (OKLab L) so its contrast against a light page matches its contrast
+  // against the dark one: white foam becomes dark ink, dim overcast becomes a faint grey.
+  // Strongly coloured tones (the sun, its glints, the gulls, the sea) are pulled toward mid
+  // lightness, where there is room for their colour, so they keep reading as orange, blue...
+
+  const srgbToLin = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const linToSrgb = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+  function toOklab(c) {
+    const r = srgbToLin((c >> 16) / 255), g = srgbToLin(((c >> 8) & 255) / 255), b = srgbToLin((c & 255) / 255);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  }
+  function oklabToLinRgb(L, a, b) {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  }
+  /** OKLab → packed sRGB, reducing chroma (keeping hue and lightness) until it fits the gamut. */
+  function fromOklab(L, a, b) {
+    let lo = 0, hi = 1, rgbLin = oklabToLinRgb(L, a, b);
+    const inGamut = (v) => v[0] >= -1e-4 && v[0] <= 1.0001 && v[1] >= -1e-4 && v[1] <= 1.0001 && v[2] >= -1e-4 && v[2] <= 1.0001;
+    if (!inGamut(rgbLin)) {
+      for (let k = 0; k < 14; k++) {
+        const mid = (lo + hi) / 2, v = oklabToLinRgb(L, a * mid, b * mid);
+        if (inGamut(v)) lo = mid; else hi = mid;
+      }
+      rgbLin = oklabToLinRgb(L, a * lo, b * lo);
+    }
+    const ch = (v) => Math.round(clamp(linToSrgb(clamp(v, 0, 1)), 0, 1) * 255);
+    return rgb(ch(rgbLin[0]), ch(rgbLin[1]), ch(rgbLin[2]));
+  }
+
+  const ROCK_CHROMA = 0.085;              // OKLab chroma the stone is given on a light page
+  const ROCK_HUE = 65 * Math.PI / 180;    // ...in one hue, an ochre brown
+  const DARK_BG_L = 0.16;                 // OKLab lightness of the dark page the palette was made for
+  const lightInkCache = new Map();
+  /**
+   * The colour to draw `c` in on a light background (OKLab lightness `bgL`, default 0.90) so it
+   * stands out as much as it does on the dark one. Results are cached.
+   */
+  function lightInk(c, bgL) {
+    bgL = bgL === undefined ? 0.90 : bgL;
+    const key = c * 128 + Math.round(bgL * 100);
+    let out = lightInkCache.get(key);
+    if (out !== undefined) return out;
+    const [L, a, b] = toOklab(c);
+    const C = Math.hypot(a, b);
+    let L2 = bgL - (L - DARK_BG_L) * 0.92;                 // same contrast, other direction
+    const w = smoothstep(0.03, 0.13, C);                    // how strongly coloured it is
+    L2 += (Math.max(L2, 0.64) - L2) * w;                    // colourful tones: lift to where colour has room
+    L2 = clamp(L2, 0.2, bgL - 0.06);                        // darkest: a soft ink, not pure black
+    let boost = 1 + 0.35 * w;                               // and keep their colour vivid
+    // the stone: warm greys (hue 35°–100°, nearly no colour) become a strong earthy brown
+    const hue = Math.atan2(b, a) * 180 / Math.PI;
+    if (C > 0.002 && C < 0.04 && hue > 35 && hue < 100) {
+      out = fromOklab(L2, ROCK_CHROMA * Math.cos(ROCK_HUE), ROCK_CHROMA * Math.sin(ROCK_HUE));
+    } else {
+      out = fromOklab(L2, a * boost, b * boost);
+    }
+    if (lightInkCache.size > 20000) lightInkCache.clear();
+    lightInkCache.set(key, out);
+    return out;
+  }
+
+  /** A frame recoloured for a light background (in place, or into `out` if given). */
+  function toLightInk(frame, out, bgL) {
+    const src = frame.colors, dst = out || src;
+    for (let i = 0; i < src.length; i++) dst[i] = lightInk(src[i], bgL);
+    return dst;
+  }
+
   const HTML_ESC = { 38: '&amp;', 60: '&lt;', 62: '&gt;' };
 
   /** HTML for a <pre>. With color=false returns escaped plain text. */
@@ -953,5 +1062,7 @@
     toHTML,
     rgbTo256,
     seedFrom,
+    lightInk,
+    toLightInk,
   };
 });

@@ -8,6 +8,9 @@
 
 * { box-sizing: border-box; }
 
+html { color-scheme: dark; }       /* form controls match the background shown, not the host's */
+html.light { color-scheme: light; }
+
 html, body {
   margin: 0;
   height: 100%;
@@ -120,3 +123,17 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   opacity: 0.55;
 }
 #show:hover { opacity: 1; }
+
+/* light background (?bg=light, or the l key) */
+html.light {
+  --bg: #dcdfe3;
+  --fg: #2a3440;
+  --panel: rgba(250, 251, 252, 0.88);
+  --line: rgba(40, 60, 80, 0.2);
+  --accent: #1a7fa8;
+}
+html.light label { color: #24303c; }
+html.light input[type="text"] { background: rgba(0, 0, 0, 0.04); color: #1c2630; }
+html.light button { background: rgba(26, 127, 168, 0.1); color: #1c3442; }
+html.light button:hover { background: rgba(26, 127, 168, 0.2); }
+html.light .keys { color: #64748a; }

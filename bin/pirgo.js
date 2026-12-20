@@ -16,12 +16,15 @@ Options
       --color           coloured output (default when the terminal supports it)
       --no-color        plain text output
       --color-mode <m>  truecolor | 256                                  (default: auto)
-      --no-sky          clear sky: no clouds, just dots around the sun      (default: clouds)
+      --sky             overcast sky: a deck of drifting clouds            (default: clear sky,
+                        just dots around the sun)
       --no-sun          hide the sun and its shimmer on the water          (default: shown)
       --sun-hue <deg>   colour of the sun and its shimmer, as a hue 0–359  (default: the seed's own,
                         pinkish red to yellow)
       --mlg             MLG mode: the sun's colour turns 30° every second
       --no-gulls        hide the flock of gulls in the sky                 (default: shown)
+      --no-waves        calm sea: it moves, but no white crests or spray   (default: waves)
+      --no-rocks        open sea, no rocky shore: nothing for waves to crash on (default: rocks)
       --seed <value>    seed for the coastline and weather (number or text)
       --frames <n>      render n frames then exit
       --no-status       hide the status line
@@ -32,7 +35,8 @@ Keys while running
   c         toggle colour          space    pause
   r         new random seed        h        toggle status line
   s         toggle sun             g        toggle gulls
-  k         toggle sky (clouds)
+  k         toggle sky (clouds)    w        toggle waves
+  o         toggle rocks
   m         toggle MLG
   q         quit
 `;
@@ -40,7 +44,7 @@ Keys while running
 // ------------------------------------------------------------------ args --
 
 function parseArgs(argv) {
-  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: true, sun: true, sunHue: null, mlg: false, gulls: true };
+  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: false, sun: true, sunHue: null, mlg: false, gulls: true, waves: true, rocks: true };
   const need = (i, name) => {
     if (i + 1 >= argv.length) fail(`missing value for ${name}`);
     return argv[i + 1];
@@ -78,6 +82,10 @@ function parseArgs(argv) {
       case '--no-mlg': o.mlg = false; break;
       case '--gulls': o.gulls = true; break;
       case '--no-gulls': o.gulls = false; break;
+      case '--waves': o.waves = true; break;
+      case '--no-waves': o.waves = false; break;
+      case '--rocks': o.rocks = true; break;
+      case '--no-rocks': o.rocks = false; break;
       case '-h': case '--help': process.stdout.write(HELP); process.exit(0); break;
       default: fail(`unknown option ${a}`);
     }
@@ -117,6 +125,8 @@ const state = {
   sun: opts.sun,
   mlg: opts.mlg,
   gulls: opts.gulls,
+  waves: opts.waves,
+  rocks: opts.rocks,
 };
 
 function gridSize() {
@@ -128,7 +138,7 @@ function gridSize() {
 }
 
 let size = gridSize();
-let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls });
+let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks });
 
 function frameLines() {
   const frame = scene.render();
@@ -156,7 +166,7 @@ let measured = state.fps;
 function statusLine() {
   if (flash && Date.now() < flashUntil) return flash;
   const res = opts.cols || opts.rows ? `${size.cols}x${size.rows}` : `${Math.round(state.scale * 100)}% ${size.cols}x${size.rows}`;
-  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   gulls ${state.gulls ? 'on' : 'off'} [g]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
+  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   gulls ${state.gulls ? 'on' : 'off'} [g]   waves ${state.waves ? 'on' : 'off'} [w]   rocks ${state.rocks ? 'on' : 'off'} [o]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
     `   ${state.paused ? 'paused' : 'pause'} [space]   seed ${scene.seed} [r]   hide [h]   quit [q]`;
 }
 
@@ -209,9 +219,11 @@ function onKey(key) {
     case ' ': state.paused = !state.paused; break;
     case 'g': case 'G': state.gulls = !state.gulls; scene.setGulls(state.gulls); say(`gulls ${state.gulls ? 'on' : 'off'}`); break;
     case 'm': case 'M': state.mlg = !state.mlg; scene.setMlg(state.mlg); say(`MLG ${state.mlg ? 'on' : 'off'}`); break;
+    case 'w': case 'W': state.waves = !state.waves; scene.setWaves(state.waves); say(`waves ${state.waves ? 'on' : 'off'}`); break;
+    case 'o': case 'O': state.rocks = !state.rocks; scene.setRocks(state.rocks); say(`rocks ${state.rocks ? 'on' : 'off'}`); break;
     case 'k': case 'K': state.sky = !state.sky; scene.setSky(state.sky); say(`sky ${state.sky ? 'on' : 'off'}`); break;
     case 's': case 'S': state.sun = !state.sun; scene.setSun(state.sun); say(`sun ${state.sun ? 'on' : 'off'}`); break;
-    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls }); needClear = true; say(`seed ${scene.seed}`); break;
+    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, sun: state.sun, sunHue: opts.sunHue, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks }); needClear = true; say(`seed ${scene.seed}`); break;
     case 'h': case 'H': state.status = !state.status; relayout(); break;
     default: return;
   }

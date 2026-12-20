@@ -205,6 +205,52 @@ for (const seed of [1, 42, 'cliffs']) {
   assert.deepStrictEqual(Pirgo.toLines(clear.render()), Pirgo.toLines(cloudy.render()), 'turning the sky back on restores the clouds');
 }
 
+// waves off: the sea keeps moving but never whitens, breaks or throws spray
+{
+  const foamIn = (sc) => {
+    const f = sc.render();
+    let n = 0;
+    for (let i = (sc.hRow + 1) * f.cols; i < f.chars.length; i++) if (/[o@:*]/.test(String.fromCharCode(f.chars[i]))) n++;
+    return n;
+  };
+  const calm = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, waves: false });
+  const seenCalm = new Set();
+  for (let i = 0; i < 400; i++) {
+    calm.step(0.1);
+    seenCalm.add(text(calm));
+    assert.strictEqual(foamIn(calm), 0, 'a calm sea has no foam');
+    assert.strictEqual(calm.particles.length, 0, 'a calm sea throws no spray');
+  }
+  assert.strictEqual(seenCalm.size, 400, 'a calm sea still moves');
+  // turning waves off mid-run: the surf dies down within a few seconds
+  const rough = Pirgo.createScene({ seed: 7, cols: 100, rows: 34 });
+  let foamed = 0;
+  for (let i = 0; i < 300; i++) { rough.step(0.1); foamed += foamIn(rough); }
+  assert.ok(foamed > 0, 'waves on: crests break into foam');
+  rough.setWaves(false);
+  for (let i = 0; i < 50; i++) rough.step(0.1);
+  for (let i = 0; i < 300; i++) { rough.step(0.1); assert.strictEqual(foamIn(rough), 0, 'the surf has died down'); }
+}
+
+// rocks off: open sea, no stone, and nothing crashes (no spray, no wash) even with big waves
+{
+  const open = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, rocks: false });
+  for (let i = 0; i < 400; i++) {
+    open.step(0.1);
+    assert.ok(!/[#%]/.test(Pirgo.toLines(open.render()).slice(open.hRow + 1).join('')), 'no rocks drawn');
+    assert.strictEqual(open.particles.length, 0, 'no rocks: no spray');
+  }
+  const shore = Pirgo.createScene({ seed: 7, cols: 100, rows: 34 });
+  for (let i = 0; i < 300; i++) shore.step(0.1);
+  shore.setRocks(false);
+  assert.strictEqual(shore.particles.length, 0, 'hiding the rocks clears their spray');
+  for (let i = 0; i < 100; i++) { shore.step(0.1); assert.strictEqual(shore.particles.length, 0); }
+  shore.setRocks(true);
+  shore.step(0.1);
+  assert.ok(shore.particles.length < 50, 'showing the rocks again does not set off a burst of old splashes');
+  assert.ok(/#/.test(Pirgo.toLines(shore.render()).slice(shore.hRow + 1).join('')), 'the rocks come back');
+}
+
 // text seeds work
 assert.strictEqual(Pirgo.seedFrom('cliffs'), Pirgo.seedFrom('cliffs'));
 
