@@ -36,18 +36,8 @@
     // respect reduced-motion: start on a still frame, the play button starts it
     paused: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
     seed: params.get('seed') || '',
-    light: params.get('bg') === 'light',           // (see "follow the host's theme" below)
+    light: params.get('bg') === 'light',           // dark unless the URL asks for light
   };
-
-  // ---- follow the host's theme: embedded in another site (an iframe), pirgo is light on a light
-  // site and dark on a dark one, unless the URL says ?bg=light or ?bg=dark. Inside an iframe the
-  // prefers-color-scheme query answers for the host page's color-scheme; where a browser or site
-  // gives none, it falls back to the visitor's own light/dark setting. A site that switches theme
-  // with script alone can tell the embed: iframe.contentWindow.postMessage({ pirgo: { bg: 'light' } }, '*')
-  const embedded = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
-  const lightQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : null;
-  let followHost = embedded && !/^(light|dark)$/.test(params.get('bg') || '');
-  if (followHost && lightQuery) state.light = lightQuery.matches;
 
   let scene = null;
   let cols = 0, rows = 0, lineH = 0, cw = 0, fontPx = 0, ox = 0, oy = 0;
@@ -232,9 +222,7 @@
     draw();
   }
 
-  /** byHand: the visitor chose (checkbox or key), so stop following the host's theme. */
-  function setLight(on, byHand) {
-    if (byHand) followHost = false;
+  function setLight(on) {
     state.light = on;
     lightIn.checked = on;
     document.documentElement.classList.toggle('light', on);
@@ -304,7 +292,7 @@
 
   function shareUrl() {
     const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, sun: state.sun ? 1 : 0, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
-    if (!followHost && state.light) p.set('bg', 'light');   // an embed that follows its host keeps doing so
+    if (state.light) p.set('bg', 'light');
     const hue = Math.round(scene.sunHue) % 360;
     if (hue !== scene.defaultSunHue) p.set('sunHue', hue);   // only when it differs from the seed's own
     return location.href.split(/[?#]/)[0] + '?' + p.toString();
@@ -313,18 +301,7 @@
   scaleIn.addEventListener('input', () => setScale(parseFloat(scaleIn.value)));
   fpsIn.addEventListener('input', () => setFps(parseFloat(fpsIn.value)));
   colorIn.addEventListener('change', () => setColor(colorIn.checked));
-  lightIn.addEventListener('change', () => setLight(lightIn.checked, true));
-  if (lightQuery) {
-    const onScheme = () => { if (followHost) setLight(lightQuery.matches); };
-    if (lightQuery.addEventListener) lightQuery.addEventListener('change', onScheme);
-    else if (lightQuery.addListener) lightQuery.addListener(onScheme);     // older Safari
-  }
-  window.addEventListener('message', (e) => {
-    const bg = e.data && e.data.pirgo && e.data.pirgo.bg;
-    if (!embedded || e.source !== window.parent || (bg !== 'light' && bg !== 'dark')) return;
-    followHost = false;                                // the host says so from now on
-    setLight(bg === 'light');
-  });
+  lightIn.addEventListener('change', () => setLight(lightIn.checked));
   skyIn.addEventListener('change', () => setSky(skyIn.checked));
   sunIn.addEventListener('change', () => setSun(sunIn.checked));
   sunHueIn.addEventListener('input', () => setSunHue(parseFloat(sunHueIn.value)));
@@ -356,7 +333,7 @@
       case '[': setScale(state.scale - 0.1); break;
       case 'c': case 'C': setColor(!state.color); break;
       case 'k': case 'K': setSky(!state.sky); break;
-      case 'l': case 'L': setLight(!state.light, true); break;
+      case 'l': case 'L': setLight(!state.light); break;
       case 's': case 'S': setSun(!state.sun); break;
       case 'g': case 'G': setGulls(!state.gulls); break;
       case 'w': case 'W': setWaves(!state.waves); break;

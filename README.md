@@ -88,13 +88,7 @@ Put the page in an iframe:
 <iframe src="https://sizka2.github.io/pirgo/?fps=24" title="Animated ASCII seascape" style="width:100%;height:420px;border:0"></iframe>
 ```
 
-An embedded pirgo matches the site around it: on a light site it loads with the light background, on a dark one with the dark background, and it switches when the site does. It reads this from the CSS `color-scheme` of the iframe (inherited from the host page, as set by `color-scheme: light` / `dark` or `<meta name="color-scheme">`). If the site sets no colour scheme, it follows the visitor's own light or dark setting.
-
-- `?bg=light` or `?bg=dark` in the iframe's URL fixes the background either way.
-- A site that changes theme with script alone (a class on `<html>`, say) can tell the embed: `iframe.contentWindow.postMessage({ pirgo: { bg: 'light' } }, '*')` (or `'dark'`).
-- Ticking **Light background** or pressing `l` in the embed stops it following the site.
-
-The page on its own (not in an iframe) starts dark unless the URL says `bg=light`.
+It starts with the dark background; add `bg=light` to the URL for the light one.
 
 ### Embedding the engine elsewhere
 
