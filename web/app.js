@@ -12,7 +12,8 @@
   const scaleIn = $('scale'), fpsIn = $('fps'), colorIn = $('color'), sunIn = $('sun'), skyIn = $('sky'), gullsIn = $('gulls'), seedIn = $('seed');
   const rocksIn = $('rocks'), wavesIn = $('waves'), sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg'), rainIn = $('rain'), cloudsIn = $('clouds'), cloudsOut = $('cloudsOut');
   const sunSizeIn = $('sunSize'), sunSizeOut = $('sunSizeOut');
-  const moonIn = $('moon'), rainAmountIn = $('rainAmount'), rainAmountOut = $('rainAmountOut');
+  const realSunIn = $('realSun'), sunTimesOut = $('sunTimes'), timeIn = $('time'), timeOut = $('timeOut');
+  const rainAmountIn = $('rainAmount'), rainAmountOut = $('rainAmountOut');
   const scaleOut = $('scaleOut'), fpsOut = $('fpsOut'), pauseBtn = $('pause');
 
   // ---- settings: defaults, overridable from the URL (?scale=1.5&fps=30&color=0&seed=abc)
@@ -21,6 +22,7 @@
     const v = parseFloat(params.get(k));
     return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
   };
+  const timeParam = /^(\d{1,2}):?(\d{2})$/.exec(params.get('time') || '');  // 18:30 or 1830
   const state = {
     scale: num('scale', 1, 0.25, 3),
     fps: Math.round(num('fps', 24, 1, 60)),
@@ -30,8 +32,11 @@
     sun: params.get('sun') !== '0' && params.get('sun') !== 'false',        // on unless the URL turns it off
     sunHue: params.has('sunHue') ? Math.round(num('sunHue', 0, 0, 359)) : null,   // null: the seed's own hue
     sunSize: Math.round(num('sunSize', 100, 50, 300)),                       // in percent
+    realSun: params.get('realSun') === '1' || params.get('realSun') === 'true',
+    time: timeParam ? Math.min(1439, timeParam[1] * 60 + +timeParam[2]) : null,   // simulated time of day, in minutes
+    lat: params.has('lat') ? num('lat', null, -89, 89) : null,               // latitude for sunrise and sunset; null: a typical one
     mlg: params.get('mlg') === '1' || params.get('mlg') === 'true',
-    gulls: params.get('gulls') !== '0' && params.get('gulls') !== 'false',
+    gulls: params.get('gulls') === '1' || params.get('gulls') === 'true',     // off unless the URL turns them on
     waves: params.get('waves') !== '0' && params.get('waves') !== 'false',   // on unless the URL turns them off
     rocks: params.get('rocks') !== '0' && params.get('rocks') !== 'false',
     rain: params.get('rain') === '1' || params.get('rain') === 'true',       // off unless the URL turns it on
@@ -41,8 +46,7 @@
     seed: params.get('seed') || '',
   };
 
-  state.moon = params.get('moon') === '1' || params.get('moon') === 'true';
-  if (state.moon) state.sun = false;                     // only one of them is up at a time
+  if (state.time != null) state.realSun = false;
 
   let scene = null;
   let cols = 0, rows = 0, lineH = 0, cw = 0, fontPx = 0, ox = 0, oy = 0;
@@ -156,7 +160,7 @@
 
   // a new seed brings its own sun colour, unless a hue was given (from the URL, at start)
   function newScene(seed, sunHue) {
-    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, clouds: state.clouds / 100, sun: state.sun, moon: state.moon, sunHue: sunHue, sunSize: state.sunSize / 100, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: state.rainAmount / 100 });
+    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, clouds: state.clouds / 100, sun: state.sun, sunHue: sunHue, sunSize: state.sunSize / 100, realSun: state.realSun, timeOfDay: state.time == null ? null : state.time / 60, latitude: state.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: state.rainAmount / 100 });
     sunHueIn.value = Math.round(scene.sunHue) % 360;
     updateLabels();
     state.seed = seed === '' ? String(scene.seed) : seed;
@@ -239,24 +243,10 @@
     else draw();
   }
 
-  // the sun and the moon: showing either one hides the other
   function setSun(on) {
     state.sun = on;
-    if (on) state.moon = false;
+    sunIn.checked = on;
     scene.setSun(on);
-    showSunMoon();
-  }
-
-  function setMoon(on) {
-    state.moon = on;
-    if (on) state.sun = false;
-    scene.setMoon(on);
-    showSunMoon();
-  }
-
-  function showSunMoon() {
-    sunIn.checked = state.sun;
-    moonIn.checked = state.moon;
     draw();
   }
 
@@ -274,6 +264,44 @@
     updateLabels();
     if (!state.sun) setSun(true);                      // as with the colour
     else draw();
+  }
+
+  function setRealSun(on) {
+    state.realSun = on;
+    state.time = null;
+    realSunIn.checked = on;
+    scene.setRealSun(on);
+    if (on && !state.sun) setSun(true);
+    else draw();
+    showSunTimes();
+  }
+
+  /** Simulate a time of day (minutes after midnight) instead of following the clock. */
+  function setTime(v) {
+    state.realSun = false;
+    realSunIn.checked = false;
+    state.time = v;
+    scene.setTimeOfDay(v / 60);
+    if (!state.sun) setSun(true);
+    else draw();
+    showSunTimes();
+  }
+
+  /** The time slider, which follows the clock until it is moved, and today's sunrise and sunset below it. */
+  function showSunTimes() {
+    const timed = state.realSun || state.time != null, clock = new Date();
+    const minutes = state.time != null ? state.time : clock.getHours() * 60 + clock.getMinutes();
+    timeIn.value = minutes;
+    sunTimesOut.hidden = !timed;
+    const hm = (h) => {
+      const m = ((Math.round(h * 60) % 1440) + 1440) % 1440;
+      return new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    };
+    timeOut.textContent = timed ? hm(minutes / 60) : 'off';
+    if (!timed) return;
+    const s = scene.sunNow(), day = s.sunset - s.sunrise;
+    sunTimesOut.textContent = day <= 0 ? 'the sun does not rise today' : day >= 24 ? 'the sun does not set today'
+      : 'sunrise ' + hm(s.sunrise) + ' · sunset ' + hm(s.sunset);
   }
 
   function setMlg(on) {
@@ -329,7 +357,9 @@
   }
 
   function shareUrl() {
-    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, clouds: state.clouds, sun: state.sun ? 1 : 0, moon: state.moon ? 1 : 0, sunSize: state.sunSize, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, rain: state.rain ? 1 : 0, rainAmount: state.rainAmount, mlg: state.mlg ? 1 : 0, seed: state.seed });
+    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, clouds: state.clouds, sun: state.sun ? 1 : 0, sunSize: state.sunSize, realSun: state.realSun ? 1 : 0, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, rain: state.rain ? 1 : 0, rainAmount: state.rainAmount, mlg: state.mlg ? 1 : 0, seed: state.seed });
+    if (state.time != null) p.set('time', String(Math.floor(state.time / 60) * 100 + state.time % 60).padStart(4, '0'));
+    if (state.lat != null) p.set('lat', state.lat);
     const hue = Math.round(scene.sunHue) % 360;
     if (hue !== scene.defaultSunHue) p.set('sunHue', hue);   // only when it differs from the seed's own
     return location.href.split(/[?#]/)[0] + '?' + p.toString();
@@ -341,9 +371,10 @@
   skyIn.addEventListener('change', () => setSky(skyIn.checked));
   cloudsIn.addEventListener('input', () => setClouds(parseFloat(cloudsIn.value)));
   sunIn.addEventListener('change', () => setSun(sunIn.checked));
-  moonIn.addEventListener('change', () => setMoon(moonIn.checked));
   sunHueIn.addEventListener('input', () => setSunHue(parseFloat(sunHueIn.value)));
   sunSizeIn.addEventListener('input', () => setSunSize(parseFloat(sunSizeIn.value)));
+  realSunIn.addEventListener('change', () => setRealSun(realSunIn.checked));
+  timeIn.addEventListener('input', () => setTime(parseFloat(timeIn.value)));
   mlgIn.addEventListener('change', () => setMlg(mlgIn.checked));
   gullsIn.addEventListener('change', () => setGulls(gullsIn.checked));
   wavesIn.addEventListener('change', () => setWaves(wavesIn.checked));
@@ -375,7 +406,7 @@
       case 'c': case 'C': setColor(!state.color); break;
       case 'k': case 'K': setSky(!state.sky); break;
       case 's': case 'S': setSun(!state.sun); break;
-      case 'l': case 'L': setMoon(!state.moon); break;
+      case 't': case 'T': setRealSun(!state.realSun); break;
       case 'g': case 'G': setGulls(!state.gulls); break;
       case 'w': case 'W': setWaves(!state.waves); break;
       case 'o': case 'O': setRocks(!state.rocks); break;
@@ -402,8 +433,8 @@
   skyIn.checked = state.sky;
   cloudsIn.value = state.clouds;
   sunIn.checked = state.sun;
-  moonIn.checked = state.moon;
   sunSizeIn.value = state.sunSize;
+  realSunIn.checked = state.realSun;
   mlgIn.checked = state.mlg;
   gullsIn.checked = state.gulls;
   wavesIn.checked = state.waves;
@@ -412,6 +443,8 @@
   rainAmountIn.value = state.rainAmount;
   layout();
   newScene(state.seed, state.sunHue);
+  showSunTimes();
+  setInterval(showSunTimes, 60000);
   updateLabels();
   draw();
   requestAnimationFrame(frame);

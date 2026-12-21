@@ -239,47 +239,111 @@ for (const seed of [1, 42, 'cliffs']) {
   assert.strictEqual(measure(99).size, 3, 'size is clamped');
 }
 
-// moon: never up together with the sun, paler, and in a phase picked by the seed
+// real-time sun: sunrise and sunset follow the date and latitude
 {
-  const o = { cols: 140, rows: 40, sky: false, warmup: 0 };
-  const both = Pirgo.createScene({ ...o, seed: 7, sun: true, moon: true });
-  assert.ok(both.moon && !both.sun, 'the moon wins if both are asked for');
-  both.setSun(true); assert.ok(both.sun && !both.moon, 'the sun hides the moon');
-  both.setMoon(true); assert.ok(both.moon && !both.sun, 'the moon hides the sun');
-  both.setMoon(false); assert.ok(!both.moon && !both.sun, 'turning it off leaves neither');
+  const day = (m, d, lat) => { const s = Pirgo.sunAt(new Date(2026, m, d, 12), lat); return s.sunset - s.sunrise; };
+  assert.ok(Math.abs(day(5, 21, 40) - 15) < 0.2, 'about 15 h of daylight at 40° N in June: ' + day(5, 21, 40));
+  assert.ok(Math.abs(day(11, 21, 40) - 9.33) < 0.2, 'about 9 h 20 in December: ' + day(11, 21, 40));
+  assert.ok(Math.abs(day(2, 20, 40) - 12.1) < 0.2, 'about 12 h at the equinox');
+  assert.ok(day(11, 21, -35) > 14 && day(5, 21, -35) < 10.2, 'the seasons turn round in the south');
+  assert.strictEqual(day(5, 21, 80), 24, 'midnight sun');
+  assert.strictEqual(day(11, 21, 80), 0, 'polar night');
 
-  const byPhase = {};
-  for (let seed = 0; seed < 200; seed++) {
-    const sc = Pirgo.createScene({ ...o, seed, moon: true });
-    if (byPhase[sc.moonPhase]) continue;
-    assert.strictEqual(Pirgo.createScene({ ...o, seed }).moonPhase, sc.moonPhase, 'same seed, same phase');
-    const f = sc.render(), n = { left: 0, right: 0, dark: 0 }, mid = sc.sunU * sc.cols;
-    for (let i = 0; i < sc.hRow * sc.cols; i++) {
-      const ch = String.fromCharCode(f.chars[i]), c = f.colors[i];
-      if (ch === ':') n.dark++;
-      if (ch !== 'o' && ch !== '@') continue;
-      n[(i % sc.cols) + 0.5 < mid ? 'left' : 'right']++;
-      assert.ok(Math.max(c >> 16, c & 255) - Math.min(c >> 16, c & 255) < 40, 'the moon is pale');
+  let now = new Date(2026, 2, 20, 12);
+  const make = (o) => Pirgo.createScene({ seed: 7, cols: 140, rows: 40, sky: false, warmup: 0, clock: () => now, latitude: 40, ...o });
+  const sc = make({ sun: true, realSun: true }), none = make({});
+  const times = sc.sunNow(), noon = (times.sunrise + times.sunset) / 2, half = (times.sunset - times.sunrise) / 2;
+  const look = (h) => {                                 // the disc, and how much light there is on the water
+    now = new Date(2026, 2, 20, 0, 0, Math.round(h * 3600));
+    let x = 0, y = 0, n = 0, water = 0;
+    for (let k = 0; k < 10; k++) {
+      sc.step(0.2); none.step(0.2);
+      const f = sc.render(), g = none.render();
+      for (let i = 0; i < f.chars.length; i++) {
+        if (i < sc.hRow * 140) { if (/[o@]/.test(String.fromCharCode(f.chars[i]))) { x += i % 140; y += Math.floor(i / 140); n++; } }
+        else if (i >= (sc.hRow + 1) * 140) water += Math.abs((f.colors[i] >> 16) - (g.colors[i] >> 16));
+      }
     }
-    byPhase[sc.moonPhase] = n;
+    return { x: x / n, y: y / n, n, water };
+  };
+  const morning = look(noon - half * 0.75), midday = look(noon), evening = look(noon + half * 0.75);
+  assert.ok(morning.x < midday.x && midday.x < evening.x, 'it crosses from left to right');
+  assert.ok(midday.y < morning.y && midday.y < evening.y, 'highest at midday');
+  assert.ok(morning.water > midday.water * 1.5 && evening.water > midday.water * 1.5, `a low sun reflects more: ${morning.water}, ${midday.water}, ${evening.water}`);
+  for (const h of [times.sunrise - 0.1, times.sunset + 0.1]) {
+    const night = look(h);
+    assert.ok(night.n === 0 && night.water === 0, 'no sun or reflection at night');
   }
-  const p = byPhase, lit = (n) => n.left + n.right;
-  assert.strictEqual(Object.keys(p).length, 7, 'seeds reach every phase');
-  assert.strictEqual(p.full.dark, 0, 'a full moon has no shadow');
-  for (const w of ['waxing', 'waning']) {
-    const quarter = p[w === 'waxing' ? 'first quarter' : 'last quarter'], near = w === 'waxing' ? 'right' : 'left', far = w === 'waxing' ? 'left' : 'right';
-    assert.ok(lit(p[w + ' crescent']) > 0 && lit(p[w + ' crescent']) < lit(quarter), w + ' crescent is a sliver');
-    assert.ok(lit(quarter) < lit(p[w + ' gibbous']) && lit(p[w + ' gibbous']) < lit(p.full), w + ' gibbous is nearly full');
-    assert.ok(quarter[far] === 0 && p[w + ' crescent'][far] === 0 && p[w + ' gibbous'][near] > p[w + ' gibbous'][far], w + ' moons are lit on the ' + near);
+  assert.ok(look(times.sunrise + 0.6).n > 0, 'it shows soon after sunrise');
+  now = new Date(2026, 2, 20, 23);
+  sc.setRealSun(false);
+  assert.ok(/@/.test(Pirgo.toLines(sc.render()).slice(0, sc.hRow).join('')), 'turned off, the sun is back in its own place');
+}
+
+// the sun's arc climbs well up the sky at midday in every season, highest in summer, and fits on the screen
+{
+  const noonUp = (month, lat) => {
+    const sc = Pirgo.createScene({ seed: 7, cols: 140, rows: 40, warmup: 0, sun: true, timeOfDay: 12, latitude: lat, clock: () => new Date(2026, month, 21) });
+    const t = sc.sunNow(); sc.setTimeOfDay((t.sunrise + t.sunset) / 2);
+    const l = sc._light();
+    assert.ok(sc.hRow * (1 - l.up) - l.r / 2 >= -0.5, 'the disc is not cut off at the top');
+    return l.up;
+  };
+  for (const lat of [25, 40, 52]) {
+    const winter = noonUp(11, lat), summer = noonUp(5, lat);
+    assert.ok(winter > 0.6 && summer > winter && summer < 0.95, `midday height at ${lat}°: ${winter}, ${summer}`);
   }
-  const moonlit = Pirgo.createScene({ ...o, seed: 7, moon: true }), none = Pirgo.createScene({ ...o, seed: 7 });
-  let glints = 0;
-  for (let i = 0; i < 20; i++) {
-    moonlit.step(0.1); none.step(0.1);
-    const a = moonlit.render().colors, b = none.render().colors;
-    for (let j = (none.hRow + 1) * 140; j < a.length; j++) if (a[j] !== b[j]) glints++;
+}
+
+// time of day: the sun crosses by day and the moon by night, with a short empty gap at each change-over
+for (const [month, lat] of [[2, 40], [5, 52], [11, 52], [11, -35]]) {
+  const sc = Pirgo.createScene({ seed: 7, cols: 140, rows: 40, sky: false, warmup: 0, sun: true, realSun: true, latitude: lat, clock: () => new Date(2026, month, 20, 12) });
+  const runs = [];                                      // what is up, minute by minute from noon, as runs
+  for (let m = 0; m < 1440; m++) {
+    sc.setTimeOfDay(((720 + m) % 1440) / 60);
+    if (m === 0) assert.strictEqual(sc.realSun, false, 'setting a time stops following the clock');
+    const l = sc._light(), what = !l.shining ? 'none' : l.col === sc.sunCol ? 'sun' : 'moon';
+    let run = runs[runs.length - 1];
+    if (!run || run.what !== what) runs.push(run = { what, n: 0, u: [], up: [], water: [] });
+    run.n++; run.u.push(l.u); run.up.push(l.up); run.water.push(l.water);
   }
-  assert.ok(glints > 0, 'the moon glitters on the water');
+  assert.deepStrictEqual(runs.map((r) => r.what), ['sun', 'none', 'moon', 'none', 'sun'], 'sun, gap, moon, gap, sun');
+  assert.ok(runs[1].n >= 15 && runs[1].n <= 25 && runs[3].n >= 15 && runs[3].n <= 25, 'brief gaps: ' + runs[1].n + ', ' + runs[3].n);
+  const moon = runs[2], mid = moon.n >> 1;
+  assert.ok(moon.u.every((u, i) => !i || u > moon.u[i - 1]) && moon.u[0] < 0.1 && moon.u[moon.n - 1] > 0.9, 'the moon goes from left to right');
+  assert.ok(moon.up[0] < 0.02 && moon.up[mid] > 0.6 && moon.up[moon.n - 1] < 0.02, 'it rises and sets');
+  assert.ok(moon.water[5] > moon.water[mid] * 1.5, 'and reflects most near the horizon');
+  sc.setTimeOfDay(0.5); sc.step(0.2);
+  assert.ok(/@/.test(Pirgo.toLines(sc.render()).slice(0, sc.hRow).join('')), 'the moon is drawn');
+  sc.setRealSun(true);
+  assert.ok(sc.timeOfDay === null && sc.sunNow().up, 'back to the clock');
+}
+
+// the disc is bright all the way across, sun or moon, with clouds or without
+for (const [which, timeOfDay] of [['sun', 12], ['moon', 0]]) for (const sky of [false, true]) {
+  const sc = Pirgo.createScene({ seed: 'cliffs', cols: 140, rows: 40, sky, clouds: 0.4, sun: true, timeOfDay, latitude: 40, sunSize: 2 }), f = sc.render();
+  let core = 0;
+  for (let i = 0; i < sc.hRow * 140; i++) {
+    const ch = String.fromCharCode(f.chars[i]);
+    if (ch !== '@' && ch !== 'o') continue;
+    if (ch === '@') core++;
+    assert.ok((f.colors[i] >> 8 & 255) > 110, `${which}, sky ${sky}: a dark cell in the disc`);
+  }
+  assert.ok(core > 5, 'the disc has a centre');
+}
+
+// the night's moon is pale, with a faint cast of the sun's colour, and grows with the sun's size
+{
+  const make = (o) => Pirgo.createScene({ seed: 7, cols: 140, rows: 40, sky: false, sun: true, latitude: 40, timeOfDay: 1, ...o });
+  const disc = (sc) => { const f = sc.render(), out = []; for (let i = 0; i < sc.hRow * 140; i++) if (f.chars[i] === 64) out.push(f.colors[i]); return out; };
+  const red = disc(make({ sunHue: 0 })), blue = disc(make({ sunHue: 220 }));
+  const warmth = (c) => (c >> 16) - (c & 255);
+  assert.ok(red.length > 0 && red.length === blue.length);
+  red.forEach((c, i) => {
+    assert.ok(warmth(c) > warmth(blue[i]) + 5, 'the moon takes a cast of the sun\'s colour');
+    for (const x of [c, blue[i]]) assert.ok(Math.abs(warmth(x)) < 60 && Math.min(x >> 16, x >> 8 & 255, x & 255) > 150, 'but stays pale');
+  });
+  assert.ok(disc(make({ sunSize: 2 })).length > red.length, 'and scales with the size setting');
 }
 
 // cloud density: more cloud as it rises, sea untouched, and never brighter than a light grey

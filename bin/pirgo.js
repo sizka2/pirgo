@@ -22,10 +22,15 @@ Options
       --no-sun          hide the sun and its shimmer on the water          (default: shown)
       --sun-hue <deg>   colour of the sun and its shimmer, as a hue 0–359  (default: the seed's own,
                         pinkish red to yellow)
-      --sun-size <n>    size of the sun and its ring of dots in percent, 50–300 (default 100)
-      --moon            a pale moon instead of the sun, in a phase picked by the seed
+      --sun-size <n>    size of the sun or moon and its ring of dots in percent,
+                        50–300                                       (default 100)
+      --real-sun        the sun moves across the sky with this device's clock, from the
+                        date's sunrise to its sunset, and a moon crosses at night
+      --time <hh:mm>    the same, held at this time of day instead of the clock's
+      --lat <deg>       latitude for those times, north positive           (default: 40, or -35 where
+                        summer time falls in January)
       --mlg             MLG mode: the sun's colour turns 30° every second
-      --no-gulls        hide the flock of gulls in the sky                 (default: shown)
+      --gulls           a flock of gulls in the sky                        (default: none)
       --no-waves        calm sea: it moves, but no white crests or spray   (default: waves)
       --no-rocks        open sea, no rocky shore: nothing for waves to crash on (default: rocks)
       --rain            rain, splashing where it lands in the foreground   (default: no rain)
@@ -42,14 +47,15 @@ Keys while running
   s         toggle sun             g        toggle gulls
   k         toggle sky (clouds)    w        toggle waves
   o         toggle rocks           n        toggle rain
-  m         toggle MLG             l        toggle moon (instead of the sun)
+  m         toggle MLG
+  t         toggle real-time sun
   q         quit
 `;
 
 // ------------------------------------------------------------------ args --
 
 function parseArgs(argv) {
-  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: false, clouds: 0.5, sun: true, moon: false, sunHue: null, sunSize: 1, mlg: false, gulls: true, waves: true, rocks: true, rain: false, rainAmount: 1 };
+  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: false, clouds: 0.5, sun: true, sunHue: null, sunSize: 1, realSun: false, time: null, lat: null, mlg: false, gulls: false, waves: true, rocks: true, rain: false, rainAmount: 1 };
   const need = (i, name) => {
     if (i + 1 >= argv.length) fail(`missing value for ${name}`);
     return argv[i + 1];
@@ -81,12 +87,18 @@ function parseArgs(argv) {
       case '--sky': o.sky = true; break;
       case '--no-sky': o.sky = false; break;
       case '--clouds': o.clouds = clamp(num(need(i, a), a), 0, 100) / 100; o.sky = true; i++; break;
-      case '--sun': o.sun = true; o.moon = false; break;
+      case '--sun': o.sun = true; break;
       case '--no-sun': o.sun = false; break;
-      case '--moon': o.moon = true; o.sun = false; break;
-      case '--no-moon': o.moon = false; break;
       case '--sun-hue': o.sunHue = num(need(i, a), a); i++; break;
       case '--sun-size': o.sunSize = clamp(num(need(i, a), a), 50, 300) / 100; i++; break;
+      case '--real-sun': o.realSun = true; o.time = null; o.sun = true; break;
+      case '--time': {
+        const m = /^(\d{1,2}):?(\d{2})$/.exec(need(i, a)); i++;
+        if (!m || m[1] > 23 || m[2] > 59) fail('--time expects a time of day such as 18:30');
+        o.time = +m[1] + m[2] / 60; o.realSun = false; o.sun = true; break;
+      }
+      case '--no-real-sun': o.realSun = false; break;
+      case '--lat': o.lat = clamp(num(need(i, a), a), -89, 89); i++; break;
       case '--mlg': o.mlg = true; break;
       case '--no-mlg': o.mlg = false; break;
       case '--gulls': o.gulls = true; break;
@@ -135,7 +147,8 @@ const state = {
   status: opts.status && interactive,
   sky: opts.sky,
   sun: opts.sun,
-  moon: opts.moon,
+  realSun: opts.realSun,
+  time: opts.time,
   mlg: opts.mlg,
   gulls: opts.gulls,
   waves: opts.waves,
@@ -152,7 +165,7 @@ function gridSize() {
 }
 
 let size = gridSize();
-let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, moon: state.moon, sunHue: opts.sunHue, sunSize: opts.sunSize, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount });
+let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount });
 
 function frameLines() {
   const frame = scene.render();
@@ -180,7 +193,7 @@ let measured = state.fps;
 function statusLine() {
   if (flash && Date.now() < flashUntil) return flash;
   const res = opts.cols || opts.rows ? `${size.cols}x${size.rows}` : `${Math.round(state.scale * 100)}% ${size.cols}x${size.rows}`;
-  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   moon ${state.moon ? 'on' : 'off'} [l]   gulls ${state.gulls ? 'on' : 'off'} [g]   waves ${state.waves ? 'on' : 'off'} [w]   rocks ${state.rocks ? 'on' : 'off'} [o]   rain ${state.rain ? 'on' : 'off'} [n]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
+  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   real-time ${state.realSun ? 'on' : 'off'} [t]   gulls ${state.gulls ? 'on' : 'off'} [g]   waves ${state.waves ? 'on' : 'off'} [w]   rocks ${state.rocks ? 'on' : 'off'} [o]   rain ${state.rain ? 'on' : 'off'} [n]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
     `   ${state.paused ? 'paused' : 'pause'} [space]   seed ${scene.seed} [r]   hide [h]   quit [q]`;
 }
 
@@ -237,9 +250,15 @@ function onKey(key) {
     case 'o': case 'O': state.rocks = !state.rocks; scene.setRocks(state.rocks); say(`rocks ${state.rocks ? 'on' : 'off'}`); break;
     case 'n': case 'N': state.rain = !state.rain; scene.setRain(state.rain); say(`rain ${state.rain ? 'on' : 'off'}`); break;
     case 'k': case 'K': state.sky = !state.sky; scene.setSky(state.sky); say(`sky ${state.sky ? 'on' : 'off'}`); break;
-    case 's': case 'S': state.sun = !state.sun; if (state.sun) state.moon = false; scene.setSun(state.sun); say(`sun ${state.sun ? 'on' : 'off'}`); break;
-    case 'l': case 'L': state.moon = !state.moon; if (state.moon) state.sun = false; scene.setMoon(state.moon); say(`moon ${state.moon ? 'on, ' + scene.moonPhase : 'off'}`); break;
-    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, moon: state.moon, sunHue: opts.sunHue, sunSize: opts.sunSize, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount }); needClear = true; say(`seed ${scene.seed}`); break;
+    case 's': case 'S': state.sun = !state.sun; scene.setSun(state.sun); say(`sun ${state.sun ? 'on' : 'off'}`); break;
+    case 't': case 'T':
+      state.realSun = !state.realSun;
+      state.time = null;
+      scene.setRealSun(state.realSun);
+      if (state.realSun) { state.sun = true; scene.setSun(true); }
+      say(`real-time sun ${state.realSun ? 'on' : 'off'}`);
+      break;
+    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount }); needClear = true; say(`seed ${scene.seed}`); break;
     case 'h': case 'H': state.status = !state.status; relayout(); break;
     default: return;
   }

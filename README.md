@@ -8,9 +8,9 @@ Nothing in pirgo is a pre-made loop. A seeded random stream picks the shoreline:
 
 - **Swells** spawn just beyond the first row of sea below the horizon, at random intervals. Most are small or medium; big ones are rarer (about one in seven) and mostly arrive in *sets*, following slow noise. Each crest is a slightly wavy line that slows as it approaches. Big swells carry whitecaps from the moment they appear: in colour these use the normal wave characters drawn in white. Near the horizon only a few short, dim flecks show; as the wave comes in they grow, whiten and join up into a line along the crest. Bigger waves break further out and leave a short trail of foam. A swell is only removed once its whole crest has slid under the rocks and off the bottom of the screen.
 - **Sun** (on in the terminal and on the web): a soft disc behind the clouds, placed and coloured by the seed (each seed picks a hue from pinkish red round to yellow, unless you choose another) and dimmed when thick cloud drifts over it. Below it a glitter path of twinkling glints runs down the water, narrow at the horizon and widening toward you, strongest on wave crests; the horizon line brightens slightly beneath it.
-- **Moon** (optional, off by default): takes the sun's place in the sky; only one of the two is ever up, so turning either on turns the other off. The seed picks its phase: waxing or waning crescent, first or last quarter, waxing or waning gibbous, or full. It's drawn a little larger than the sun, in pale silver, with the part in shadow just visible (`:`). Its dots and the glitter path on the water are pale too, and weaker the less of it is lit. The sun colour and MLG don't affect it.
+- **Real-time sun** (optional, off by default): the sun crosses the sky from left to right with the device's clock, rising out of the horizon at the date's sunrise and sinking behind it at sunset. At night the moon crosses the same way, from shortly after sunset until shortly before sunrise, with about 20 minutes of empty sky at each change-over (it's a stand-in that fills the night, not the real moon's position). It's always full, the same size as the sun, and pale silver with a faint cast of the sun's colour. The sun climbs well up the sky at midday all year, higher in summer than in winter. The lower either is, the stronger, wider and denser its glitter on the water. The time of day slider (`time=1830` in the URL, `--time 18:30` in the terminal) shows any other time of the same day; moving it turns the real-time sun off. Sunrise and sunset are worked out from the date and time zone, without asking for your location: they assume the middle of the time zone and a latitude of 40° N (35° S where summer time falls in January), so they can be off by an hour or more. Set your latitude (`lat` in the URL, `--lat` in the terminal) for closer times.
 - **MLG** (optional, off by default): the sun's hue, and its reflection's, turns 30° every second.
-- **Gulls** (on in the terminal and on the web): a flock of 4–8 birds following simple boid rules. Each keeps its distance from the others, and steers toward and matches the heading of the neighbours it meets, but only loosely, after a hesitation, and more or less strongly depending on its own sociability. Every so often a gull breaks away and flies its own course for 6–18 seconds before it may rejoin, so the birds form loose, shifting groups with strays rather than one tight flock. They turn back before the top of the screen, the horizon and the sides, mostly glide (`v`) with short bursts of flapping (`v`/`^`), and each keeps its own random shade of purple, from violet to magenta and never too dark.
+- **Gulls** (optional, off by default): a flock of 4–8 birds following simple boid rules. Each keeps its distance from the others, and steers toward and matches the heading of the neighbours it meets, but only loosely, after a hesitation, and more or less strongly depending on its own sociability. Every so often a gull breaks away and flies its own course for 6–18 seconds before it may rejoin, so the birds form loose, shifting groups with strays rather than one tight flock. They turn back before the top of the screen, the horizon and the sides, mostly glide (`v`) with short bursts of flapping (`v`/`^`), and each keeps its own random shade of purple, from violet to magenta and never too dark.
 - **Waves** (on by default): turn them off for a calm sea. The water keeps moving, with ripples and low swells rolling in, but no swell grows big enough to whiten, break, foam or throw spray. Turned off mid-run, the surf dies down over a few seconds.
 - **Rocks** (on by default): turn them off for open sea all the way to the bottom of the screen. Swells roll on and off the bottom edge with nothing to crash against, so there is no spray and no foam wash at the shore (with waves on they still whiten and break out at sea).
 - **Spray** is thrown up wherever a crest reaches the rocks, and grows with the square of the wave's size, so small waves throw little. It's made of simple particles: most arc up and fall back, while about a fifth are stray droplets flung off at random angles, often well to the side. It leaves a line of foam at the foot of the stone. The number of particles is capped relative to the screen size.
@@ -55,11 +55,13 @@ npm link && pirgo --seed cliffs   # install the `pirgo` command globally
 | `--sky` / `--no-sky` | overcast sky with drifting clouds, or a clear sky with sun-coloured dots around the sun | clear sky |
 | `--clouds <n>` | cloud density, 0–100; turns the sky on | `50` |
 | `--no-sun` | hide the sun and its shimmer on the water | shown |
-| `--sun-size <n>` | size of the sun and its ring of dots in percent, 50–300 | `100` |
-| `--moon` | a pale moon instead of the sun, in a phase picked by the seed | off |
+| `--sun-size <n>` | size of the sun or moon and its ring of dots in percent, 50–300 | `100` |
+| `--real-sun` | the sun moves with this device's clock, from sunrise to sunset, and a moon crosses at night | off |
+| `--time <hh:mm>` | the same, held at this time of day instead of the clock's | |
+| `--lat <deg>` | latitude for sunrise and sunset, north positive | `40`, or `-35` where summer time falls in January |
 | `--sun-hue <deg>` | colour of the sun and its shimmer, as a hue from 0 to 359 | the seed's own, 350–45 (pinkish red to yellow) |
 | `--mlg` | turn the sun's hue 30° every second | off |
-| `--no-gulls` | hide the flock of gulls | shown |
+| `--gulls` | a flock of gulls in the sky | off |
 | `--no-rocks` | open sea: no rocky shore, so waves never crash | rocks |
 | `--no-waves` | calm sea: it still moves, but no white crests, foam or spray | waves |
 | `--rain` | rain falling into the foreground, with tiny splashes | off |
@@ -68,7 +70,7 @@ npm link && pirgo --seed cliffs   # install the `pirgo` command globally
 | `--frames <n>` | run n frames, then exit | |
 | `--no-status` | hide the status line | |
 
-Keys: `+`/`-` FPS · `]`/`[` resolution · `c` colour · `k` sky · `w` waves · `o` rocks · `n` rain · `s` sun · `l` moon · `m` MLG · `g` gulls · `space` pause · `r` new seed · `h` status line · `q` quit.
+Keys: `+`/`-` FPS · `]`/`[` resolution · `c` colour · `k` sky · `w` waves · `o` rocks · `n` rain · `s` sun · `t` real-time sun · `m` MLG · `g` gulls · `space` pause · `r` new seed · `h` status line · `q` quit.
 
 When output goes to a pipe or file, pirgo prints a single plain frame and exits (`pirgo --cols 100 --rows 30 > shore.txt`).
 
@@ -80,10 +82,10 @@ The repository root is a static site, published with GitHub Pages at https://siz
 npm run serve      # http://localhost:8080
 ```
 
-The control panel sets resolution (×0.25–×3), frames per second (1–60), coloured or plain text, the sky (clouds) and its cloud density, rain and its intensity, waves, rocks, the sun and its colour and size, MLG, the moon, gulls, and the seed. Waves, rocks, the sun and gulls start on; the sky (clouds), rain and the moon start off. A new seed brings its own sun colour; moving the sun's colour or size slider, or turning MLG on, also turns the sun on if it was off. Likewise, moving the cloud density slider turns the sky on, and moving the rain intensity slider turns the rain on. The page uses the same keys as the terminal. Settings can go in the URL (`moon=1` shows the moon instead of the sun), and **copy link** builds one for you:
+The control panel sets resolution (×0.25–×3), frames per second (1–60), coloured or plain text, the sky (clouds) and its cloud density, rain and its intensity, waves, rocks, the sun and its colour, the size of the sun and moon, the real-time sun, the time of day, MLG, gulls, and the seed. Waves, rocks and the sun start on; the sky (clouds), rain, the real-time sun and gulls start off. A new seed brings its own sun colour; moving the sun colour slider, moving the time of day slider, or turning the real-time sun or MLG on, also turns the sun on if it was off. Likewise, moving the cloud density slider turns the sky on, and moving the rain intensity slider turns the rain on. The page uses the same keys as the terminal. Settings can go in the URL (for example `realSun=1&lat=52` for the real-time sun at 52° N), and **copy link** builds one for you:
 
 ```
-index.html?scale=1.5&fps=30&color=0&sky=1&clouds=70&sun=1&sunHue=200&sunSize=150&mlg=1&gulls=0&waves=0&rocks=0&rain=1&rainAmount=60&seed=cliffs
+index.html?scale=1.5&fps=30&color=0&sky=1&clouds=70&sun=1&sunHue=200&sunSize=150&mlg=1&gulls=1&waves=0&rocks=0&rain=1&rainAmount=60&seed=cliffs
 ```
 
 On the web, resolution changes the font size, so a higher resolution fits more, smaller characters into the window.
@@ -103,10 +105,12 @@ Put the page in an iframe:
 ```js
 const scene = Pirgo.createScene({ seed: 'cliffs', cols: 120, rows: 40, sun: true });  // sun is optional
 scene.setSun(false);               // toggle it at any time
-scene.setMoon(true);               // the moon instead (option: moon); scene.moonPhase names its phase
 scene.setSunHue(200);              // recolour the sun and its shimmer (hue in degrees; option: sunHue)
 scene.setSunHue();                 // back to the seed's own hue (scene.defaultSunHue, 350°–45°)
-scene.setSunSize(2);               // size of the sun and its ring of dots, 0.5–3 (option: sunSize, default 1)
+scene.setSunSize(2);               // size of the sun or moon and its ring of dots, 0.5–3 (option: sunSize, default 1)
+scene.setRealSun(true);            // move the sun with the clock (options: realSun, latitude, clock)
+scene.setTimeOfDay(18.5);          // or hold it at a time of day, in hours (option: timeOfDay); null ends it
+scene.sunNow();                    // { altitude, noonAltitude, progress, sunrise, sunset, up, latitude, moon }, times in local hours
 scene.setMlg(true);                // spin the hue 30° a second (option: mlg)
 scene.setGulls(true);              // likewise for the gulls (option: gulls)
 scene.setSky(false);               // clear the clouds; just the sun and its dots (option: sky; the engine defaults to true, the web page and terminal start with it off)

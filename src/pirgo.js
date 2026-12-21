@@ -124,6 +124,57 @@
     return h >>> 0;
   }
 
+  // ------------------------------------------------------- the real sun ---
+  // Where the sun is for a date and local clock time, from the standard approximations (good to a
+  // few minutes). Only the clock is known, not the place: the longitude is taken to be the middle of
+  // the time zone, and the latitude, unless given, a typical one for the hemisphere.
+
+  const SUN_EDGE = -0.833;                             // altitude (degrees) at sunrise and sunset, by convention
+
+  const MOON_GAP = 1 / 3;                              // hours of empty sky between sunset and moonrise, and moonset and sunrise
+
+  /** Minutes the clock is behind UTC in January and July: the two differ where there is summer time. */
+  function zoneOffsets(date) {
+    const y = date.getFullYear();
+    return [new Date(y, 0, 1).getTimezoneOffset(), new Date(y, 6, 1).getTimezoneOffset()];
+  }
+
+  /** A typical latitude: 40° N, or 35° S where summer time falls in January. */
+  function guessLatitude(date) {
+    const [jan, jul] = zoneOffsets(date);
+    return jan < jul ? -35 : 40;
+  }
+
+  /**
+   * The sun on `date` (local time) at `latitude` degrees north. Returns { altitude and noonAltitude (degrees), progress
+   * (0 at sunrise → 1 at sunset), sunrise, sunset (hours on the local clock), up, latitude, moon }.
+   * moon is how far the moon is through its own crossing, which fills the night (0 → 1), or -1 when it's
+   * down: by day, and for a short gap at either end of the night. (It's a stand-in, not the real moon.)
+   * When it stays up all day, sunrise and sunset are 24 hours apart; when it never rises, they're equal.
+   */
+  function sunAt(date, latitude) {
+    const given = latitude != null && latitude !== '' && isFinite(Number(latitude));
+    const lat = given ? clamp(Number(latitude), -89, 89) : guessLatitude(date), RAD = Math.PI / 180;
+    const day = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 0)) / 864e5);
+    const decl = 23.44 * RAD * Math.sin(TAU * (284 + day) / 365);
+    const B = TAU * (day - 81) / 364;
+    const eqTime = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B);   // sundial minus clock, minutes
+    const summer = Math.max(...zoneOffsets(date)) - date.getTimezoneOffset();          // summer time, minutes
+    const noon = 12 + (summer - eqTime) / 60;
+    const ss = Math.sin(lat * RAD) * Math.sin(decl), cc = Math.cos(lat * RAD) * Math.cos(decl);
+    const half = Math.acos(clamp((Math.sin(SUN_EDGE * RAD) - ss) / cc, -1, 1)) / RAD / 15;   // half the day, hours
+    const now = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+    const altitude = Math.asin(clamp(ss + cc * Math.cos((now - noon) * 15 * RAD), -1, 1)) / RAD;
+    const sunrise = noon - half, sunset = noon + half;
+    const since = (h) => (((now - h) % 24) + 24) % 24;    // hours since h o'clock
+    const up = altitude > SUN_EDGE, night = 24 - 2 * half, gap = Math.min(MOON_GAP, night * 0.15);
+    const m = up || night <= 0 ? -1 : (since(sunset) - gap) / (night - 2 * gap);
+    return {
+      altitude, noonAltitude: 90 - Math.abs(lat - decl / RAD), progress: half > 0 ? since(sunrise) / (2 * half) : 0.5, sunrise, sunset, up, latitude: lat,
+      moon: m >= 0 && m <= 1 ? m : -1,
+    };
+  }
+
   // ------------------------------------------------------------- palette ---
   // A handful of fixed tones, each with its own glyph: few levels, strong contrast.
 
@@ -164,13 +215,7 @@
   const MOON_COL = rgb(196, 206, 224);                // the moon: pale, cool silver
   const MOON_CORE_COL = rgb(228, 233, 242);
   const MOON_GLINT_COL = rgb(188, 204, 226);
-  const MOON_DARK_COL = rgb(70, 78, 94);              // the part in shadow, just visible
-  // the phases a seed can pick, by how far through the cycle they are (0 new, 0.5 full);
-  // the new moon is left out, as there would be nothing to see
-  const MOON_PHASES = [
-    ['waxing crescent', 0.15], ['first quarter', 0.25], ['waxing gibbous', 0.35], ['full', 0.5],
-    ['waning gibbous', 0.65], ['last quarter', 0.75], ['waning crescent', 0.85],
-  ];
+  const MOON_TINT = 0.18;                             // how much of the sun's colour the moon takes on
   const SUN_HUE = 34;                                 // the hue (degrees) of the three sun colours above
   const SUN_HUE_FROM = 350, SUN_HUE_SPAN = 55;        // a seed's own sun: pinkish red (350°) round to yellow (45°)
   const MLG_SPIN = 30;
@@ -216,7 +261,6 @@
   const GULL_DOWN = tone('^', 0);                     // wings at the bottom of a flap
   const SUN_CORE = tone('@', 0);
   const SUN_RIM = tone('o', 0);
-  const MOON_DARK = tone(':', 0);
   const FLECK = tone(':', rgb(150, 204, 216));        // first flecks of white on a crest that is starting to break
   const FOAM = [tone('o', rgb(214, 224, 228)), tone('@', rgb(248, 250, 250))];
   const ROCK = [tone('#', rgb(56, 54, 52)), tone('%', rgb(78, 74, 70))];
@@ -246,11 +290,15 @@
      * @param {number} [opts.rows=24]
      * @param {number} [opts.warmup=3]      seconds simulated up front so the sea starts busy
      * @param {boolean} [opts.sun=false]    a faint sun in the sky, with shimmer on the water below it
-     * @param {boolean} [opts.moon=false]   a pale moon in the sun's place, in a phase picked by the seed;
-     *                                      only one of the two can be up, and the moon wins if both are asked for
      * @param {number}  [opts.sunHue]       hue of the sun and its reflection, in degrees (0–359);
      *                                      by default the seed picks one from pinkish red to yellow (350°–45°)
-     * @param {number}  [opts.sunSize=1]    size of the sun and of its ring of dots, 0.5–3 times the normal size
+     * @param {number}  [opts.sunSize=1]    size of the sun or moon and its ring of dots, 0.5–3 times the normal size
+     * @param {boolean} [opts.realSun=false] while the sun is on, move it across the sky with the device's clock,
+     *                                      from the date's sunrise to its sunset; at night a moon crosses instead
+     * @param {number}  [opts.timeOfDay]    the same, but held at this time of day (hours, 0–24) instead of the
+     *                                      clock's; it takes the place of realSun
+     * @param {number}  [opts.latitude]     degrees north, for those times; by default a typical one (see sunAt)
+     * @param {function} [opts.clock]       returns the Date to use, by default the current one
      * @param {boolean} [opts.mlg=false]    MLG mode: the sun's hue turns 30° every second
      * @param {boolean} [opts.gulls=false]  a small flock of gulls wheeling over the sea
      * @param {boolean} [opts.sky=true]     the overcast cloud deck; off leaves a clear sky,
@@ -267,12 +315,7 @@
     constructor(opts) {
       opts = opts || {};
       this.seed = seedFrom(opts.seed);
-      this.moon = !!opts.moon;
-      this.sun = !!opts.sun && !this.moon;
-      // its own random stream too: [name, position in the cycle]
-      const phase = MOON_PHASES[Math.floor(mulberry32(this.seed ^ 0x300e)() * MOON_PHASES.length)];
-      this.moonPhase = phase[0];
-      this.moonCycle = phase[1];
+      this.sun = !!opts.sun;
       // where the sun sits: its own random stream, so turning it on changes nothing else
       const sr = mulberry32(this.seed ^ 0x5e11);
       this.sunU = 0.25 + 0.5 * sr();                      // across the screen
@@ -281,6 +324,10 @@
       this.defaultSunHue = Math.round(SUN_HUE_FROM + SUN_HUE_SPAN * sr()) % 360;   // after the position: those stay put
       this.setSunHue(opts.sunHue);
       this.setSunSize(opts.sunSize);
+      this.latitude = opts.latitude;
+      this.clock = opts.clock || (() => new Date());
+      this.setRealSun(opts.realSun);
+      if (opts.timeOfDay != null) this.setTimeOfDay(opts.timeOfDay);
       this.mlg = !!opts.mlg;
       this.gulls = !!opts.gulls;
       this.sky = opts.sky == null ? true : !!opts.sky;
@@ -728,18 +775,35 @@
     /** Show or hide the flock of gulls. */
     setGulls(on) { this.gulls = !!on; }
 
-    /** Show or hide the sun (and its shimmer on the water). Showing it hides the moon. */
+    /** Show or hide the sun (and its shimmer on the water). */
     setSun(on) {
       this.sun = !!on;
-      if (this.sun) this.moon = false;
       this.skyT = NaN;                                    // redraw the sky now
     }
 
-    /** Show or hide the moon (and its shimmer on the water). Showing it hides the sun. */
-    setMoon(on) {
-      this.moon = !!on;
-      if (this.moon) this.sun = false;
+    /**
+     * Move the sun with the device's clock, and a moon through the night (on), or keep the sun at the
+     * seed's own place in the sky (off). Either way this ends a time set with setTimeOfDay.
+     */
+    setRealSun(on) {
+      this.realSun = !!on;
+      this.timeOfDay = null;
       this.skyT = NaN;                                    // redraw the sky now
+    }
+
+    /** Hold the sun (or the night's moon) where it is at this time of day, in hours (0–24); null ends it. */
+    setTimeOfDay(hours) {
+      hours = hours == null || hours === '' ? NaN : Number(hours);
+      this.timeOfDay = isFinite(hours) ? ((hours % 24) + 24) % 24 : null;
+      if (this.timeOfDay != null) this.realSun = false;
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
+    /** The sun now, or at the time of day that was set: its altitude, today's sunrise and sunset... (see sunAt). */
+    sunNow() {
+      const date = new Date(this.clock());
+      if (this.timeOfDay != null) date.setHours(0, 0, Math.round(this.timeOfDay * 3600), 0);
+      return sunAt(date, this.latitude);
     }
 
     /** Show the clouds (on), or clear the sky, leaving a scatter of sun-coloured dots around the sun (off). */
@@ -769,8 +833,8 @@
     }
 
     /**
-     * Size of the sun, 0.5 to 3 times the normal size; the reach of its dots and its glow grows with it.
-     * Leave it out for the default, 1. The moon keeps its own size.
+     * Size of the sun and the moon, 0.5 to 3 times the normal size; the reach of the dots and glow grows with it.
+     * Leave it out for the default, 1.
      */
     setSunSize(size) {
       size = size == null || size === '' ? NaN : Number(size);
@@ -784,24 +848,38 @@
       this.sunCol = rotateHue(SUN_COL, shift);
       this.sunCoreCol = rotateHue(SUN_CORE_COL, shift);
       this.glintCol = rotateHue(GLINT_COL, shift);
+      // the moon stays pale, with a faint cast of the same colour
+      this.moonCol = mixRgb(MOON_COL, this.sunCol, MOON_TINT);
+      this.moonCoreCol = mixRgb(MOON_CORE_COL, this.sunCoreCol, MOON_TINT);
+      this.moonGlintCol = mixRgb(MOON_GLINT_COL, this.glintCol, MOON_TINT);
     }
 
     // ----------------------------------------------------------- render ---
 
-    /** Colours of whichever of the sun and moon is up, and how strongly it lights its surroundings (0–1). */
+    /**
+     * Whichever of the sun and moon is up: its colours, how strongly it lights its surroundings (power,
+     * 0–1), where it is (u across the screen, up = height as a share of the sky), its radius r in columns,
+     * and low: 0 normally, → 1 as it nears the horizon when it moves with the time: its reflection is strongest there.
+     */
     _light() {
-      if (!this.moon) return { col: this.sunCol, core: this.sunCoreCol, glint: this.glintCol, power: 1 };
-      const lit = (1 - Math.cos(TAU * this.moonCycle)) / 2;   // the share of the disc that is lit
-      return { col: MOON_COL, core: MOON_CORE_COL, glint: MOON_GLINT_COL, power: 0.45 + 0.5 * lit };
-    }
-
-    /** Glyph and colour of a cell inside the disc: dx, dy from its centre in radii, d = their length. */
-    _discCell(dx, dy, d) {
-      if (!this.moon) return d < 0.55 ? [SUN_CORE, this.sunCoreCol] : [SUN_RIM, this.sunCol];
-      // the edge of the shadow is half an ellipse; the lit side is the right while waxing, the left while waning
-      const side = this.moonCycle < 0.5 ? dx : -dx;
-      if (side < Math.cos(TAU * this.moonCycle) * Math.sqrt(1 - dy * dy)) return [MOON_DARK, MOON_DARK_COL];
-      return d < 0.75 ? [SUN_CORE, MOON_CORE_COL] : [SUN_RIM, MOON_COL];
+      const { cols, hRow, sunU: u, sunUp: up } = this;
+      const r = Math.max(1.6, Math.max(1.6, cols * 0.022) * this.sunSize);
+      const moonlight = { shining: true, col: this.moonCol, core: this.moonCoreCol, glint: this.moonGlintCol, power: 0.95, water: 1, low: 0, u, up, r };
+      const sunlight = { shining: this.sun, col: this.sunCol, core: this.sunCoreCol, glint: this.glintCol, power: 1, water: 1, low: 0, u, up, r };
+      if (!this.sun || !(this.realSun || this.timeOfDay != null)) return sunlight;
+      const now = this.sunNow(), night = now.moon >= 0, light = night ? moonlight : sunlight;
+      light.shining = night || now.up;
+      light.u = 0.08 + 0.84 * clamp(night ? now.moon : now.progress, 0, 1);
+      // as they rise and set the disc is just hidden below the horizon. The sun's path keeps its true shape,
+      // but is stretched to climb well up the sky all year: about 3/4 of the way in winter, near the top in
+      // summer. The moon's path is a plain arc
+      const hidden = -r / 2 / hRow;                        // (cells are about twice as tall as wide)
+      const height = night ? 0.8 * Math.sin(Math.PI * now.moon) : (0.7 + 0.25 * clamp(now.noonAltitude / 75, 0, 1)) * clamp((now.altitude - SUN_EDGE) / (now.noonAltitude - SUN_EDGE), 0, 1);
+      light.up = hidden + (0.9 - hidden) * height;
+      light.power *= smoothstep(hidden, hidden * 0.2, light.up);   // brightens as the disc comes into view
+      light.low = 1 - smoothstep(0, 0.65, light.up);
+      light.water = 0.6 + 1.1 * light.low;
+      return light;
     }
 
     /**
@@ -821,8 +899,7 @@
       const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;  // cells are about twice as tall as wide
       const d = Math.sqrt(dx * dx + dy * dy) / sunR;
       if (d < 1) {
-        const [tn, c] = this._discCell(dx / sunR, dy / sunR, d);
-        put(i, tn, mixRgb(SKY_RAMP[0], c, 1 - RAIN_SUN_DIM * this.gloom));
+        put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(SKY_RAMP[0], d < 0.55 ? this.lit.core : this.lit.col, 1 - RAIN_SUN_DIM * this.gloom));
         return;
       }
       const dot = this._sunDot(i, x, y, d);
@@ -834,9 +911,8 @@
     render() {
       const { cols, rows, hRow, rock, rockTop, wash, dens, swells, rocks } = this;
       const active = this._active || (this._active = []);
-      const sunCol = this.sunU * cols;
-      const shining = this.sun || this.moon;               // they share a place in the sky; only one is up
-      const lit = this.lit = this._light(), LIGHT_COL = lit.col, GLINT_COL = lit.glint;
+      const lit = this.lit = this._light(), LIGHT_COL = lit.col, CORE_COL = lit.core, GLINT_COL = lit.glint;
+      const shining = lit.shining, sunCol = lit.u * cols;
       if (!this._rot || this._rot[0].length < swells.length) {
         const m = Math.max(64, swells.length * 2);
         this._rot = [new Float64Array(m), new Float64Array(m), new Float64Array(m), new Float64Array(m)];
@@ -875,8 +951,8 @@
         const tn = hy[x] > 0 ? HORIZON_HIGH : hy[x] < 0 ? HORIZON_LOW : HORIZON_LINE;
         let hc = hy[x] > 0 ? mixRgb(tn.col, WHITECAP, hcap[x] * 1.3) : tn.col;
         if (shining) {
-          const dx = (x + 0.5 - this.sunU * cols) / Math.max(2, cols * 0.03);
-          hc = mixRgb(hc, GLINT_COL, 0.45 * Math.exp(-dx * dx) * this.sunVis * glow);
+          const dx = (x + 0.5 - sunCol) / Math.max(2, cols * 0.03);
+          hc = mixRgb(hc, GLINT_COL, 0.45 * Math.exp(-dx * dx) * this.sunVis * glow * lit.water);
         }
         put(hRow * cols + x, tn, hc);
       }
@@ -886,10 +962,8 @@
       const nSky = hRow * cols;
       if (!(Math.abs(t - this.skyT) < 0.1)) {
         this.skyT = t;
-        const sunX = this.sunU * cols, sunY = hRow * (1 - this.sunUp);
-        // disc radius, in columns (the dots and glow reach out to 6 radii); the moon is bigger, so its phase can be made out
-        const sunR = this.moon ? Math.max(2.4, Math.min(cols * 0.035, hRow * 0.6))
-          : Math.max(1.6, Math.max(1.6, cols * 0.022) * this.sunSize);
+        const sunX = sunCol, sunY = hRow * (1 - lit.up);
+        const sunR = lit.r;                                 // disc radius, in columns; the dots and glow reach out to 6 radii
         let visSum = 0, visN = 0;
         // cloud density raises or lowers the whole noise field against the fixed tone thresholds
         const cover = (this.clouds - 0.5) * (this.clouds < 0.5 ? 0.7 : 0.4);
@@ -917,8 +991,7 @@
                 const thin = 1 - 0.75 * smoothstep(0.45, 0.8, n);   // thick cloud hides it
                 if (d < 1.6) { visSum += thin; visN++; }
                 if (d < 1) {
-                  const [dt, dc] = this._discCell(dx / sunR, dy / sunR, d);
-                  put(i, dt, mixRgb(col, dc, 0.85 * thin * disc));
+                  put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(col, d < 0.55 ? CORE_COL : LIGHT_COL, 0.85 * thin * disc));
                   continue;
                 }
                 // the dots around the sun show in the gaps and through the thinnest cloud
@@ -1015,10 +1088,10 @@
           // sun shimmer: a path of twinkling glints below the sun, widening toward the viewer
           let glint = 0;
           if (shining) {
-            const dx = (x + 0.5 - sunCol) / (cols * (0.012 + 0.07 * (y - hRow) / (rows - hRow)));
+            const dx = (x + 0.5 - sunCol) / (cols * (0.012 + 0.07 * (y - hRow) / (rows - hRow)) * (1 + 0.5 * lit.low));
             if (dx * dx < 6) {
               const tw = noise3c(this.nGlint, i, s + 110, X * 0.8, zm * 1.4, t * 2.4);     // fast flicker
-              glint = smoothstep(0.56, 0.82, tw + 0.25 * val) * Math.exp(-dx * dx) * this.sunVis * glow;
+              glint = smoothstep(0.56 - 0.18 * lit.low, 0.82 - 0.12 * lit.low, tw + 0.25 * val) * Math.exp(-dx * dx) * this.sunVis * glow * lit.water;
               if (glint > 0.15 && k < 2) k = 2;                // a glint shows even on flat water
             }
           }
@@ -1167,5 +1240,6 @@
     toHTML,
     rgbTo256,
     seedFrom,
+    sunAt,
   };
 });

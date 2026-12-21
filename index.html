@@ -36,11 +36,14 @@
   <label class="check"><input type="checkbox" id="sun" checked> Sun</label>
   <label for="sunHue">Sun colour <output id="sunHueOut"></output></label>
   <input type="range" id="sunHue" class="hue" min="0" max="359" step="1" value="34">
-  <label for="sunSize">Sun size <output id="sunSizeOut"></output></label>
+  <label for="sunSize">Sun / moon size <output id="sunSizeOut"></output></label>
   <input type="range" id="sunSize" min="50" max="300" step="1" value="100">
+  <label class="check" title="The sun, and a moon at night, move across the sky with your device's clock (t)"><input type="checkbox" id="realSun"> Real-time sun</label>
+  <label for="time">Time of day <output id="timeOut"></output></label>
+  <input type="range" id="time" min="0" max="1439" step="1" value="720">
+  <p class="keys" id="sunTimes" hidden></p>
   <label class="check" title="The sun's colour turns 30° every second (m)"><input type="checkbox" id="mlg"> MLG</label>
-  <label class="check" title="A pale moon instead of the sun; the seed picks its phase (l)"><input type="checkbox" id="moon"> Moon</label>
-  <label class="check"><input type="checkbox" id="gulls" checked> Gulls</label>
+  <label class="check"><input type="checkbox" id="gulls"> Gulls</label>
 
   <label for="seed">Seed</label>
   <div class="row">
@@ -52,7 +55,7 @@
     <button type="button" id="pause" title="Pause (space)">pause</button>
     <button type="button" id="share" title="Copy a link with these settings">copy link</button>
   </div>
-  <p class="keys">keys: + − fps · [ ] resolution · c colour · k sky · n rain · s sun · l moon · m MLG · w waves · o rocks · g gulls · space pause · r reseed · h hide</p>
+  <p class="keys">keys: + − fps · [ ] resolution · c colour · k sky · n rain · s sun · t real-time sun · m MLG · w waves · o rocks · g gulls · space pause · r reseed · h hide</p>
 </form>
 <button type="button" id="show" title="Show controls (h)" hidden>controls</button>
 
