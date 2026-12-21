@@ -205,6 +205,110 @@ for (const seed of [1, 42, 'cliffs']) {
   assert.deepStrictEqual(Pirgo.toLines(clear.render()), Pirgo.toLines(cloudy.render()), 'turning the sky back on restores the clouds');
 }
 
+// the dots around the sun show with the sky on too, wherever the cloud is thin or missing
+{
+  const o = { seed: 42, cols: 100, rows: 34, sun: true };
+  const clear = Pirgo.createScene({ ...o, sky: false }).render();
+  const dots = (clouds) => {
+    const f = Pirgo.createScene({ ...o, clouds }).render();
+    let all = 0, shown = 0;
+    clear.chars.subarray(0, 12 * 100).forEach((ch, i) => { if (ch === 46) { all++; if (f.chars[i] === 46 && f.colors[i] === clear.colors[i]) shown++; } });
+    return shown / all;
+  };
+  assert.ok(dots(0) > 0.9, 'hardly any cloud: the whole ring shows');
+  assert.ok(dots(1) < dots(0), 'thick cloud hides the dots');
+}
+
+// sun size: a bigger sun, with its dots reaching further out
+{
+  const measure = (sunSize) => {
+    const sc = Pirgo.createScene({ seed: 7, cols: 200, rows: 60, sun: true, sky: false, warmup: 0, sunSize });
+    const f = sc.render(), cx = sc.sunU * 200, cy = sc.hRow * (1 - sc.sunUp);
+    let disc = 0, reach = 0;
+    for (let i = 0; i < sc.hRow * 200; i++) {
+      const ch = String.fromCharCode(f.chars[i]);
+      if (ch === 'o' || ch === '@') disc++;
+      if (ch === '.') reach = Math.max(reach, Math.hypot((i % 200) + 0.5 - cx, (Math.floor(i / 200) + 0.5 - cy) * 2));
+    }
+    return { disc, reach, size: sc.sunSize };
+  };
+  const small = measure(0.5), normal = measure(1), big = measure(2);
+  assert.deepStrictEqual(measure(undefined), normal, 'the default is the normal size');
+  assert.ok(small.disc > 0 && small.disc < normal.disc && normal.disc < big.disc, 'the disc grows');
+  assert.ok(small.reach < normal.reach && big.reach > normal.reach * 1.4, 'the dots reach further');
+  assert.strictEqual(measure(99).size, 3, 'size is clamped');
+}
+
+// moon: never up together with the sun, paler, and in a phase picked by the seed
+{
+  const o = { cols: 140, rows: 40, sky: false, warmup: 0 };
+  const both = Pirgo.createScene({ ...o, seed: 7, sun: true, moon: true });
+  assert.ok(both.moon && !both.sun, 'the moon wins if both are asked for');
+  both.setSun(true); assert.ok(both.sun && !both.moon, 'the sun hides the moon');
+  both.setMoon(true); assert.ok(both.moon && !both.sun, 'the moon hides the sun');
+  both.setMoon(false); assert.ok(!both.moon && !both.sun, 'turning it off leaves neither');
+
+  const byPhase = {};
+  for (let seed = 0; seed < 200; seed++) {
+    const sc = Pirgo.createScene({ ...o, seed, moon: true });
+    if (byPhase[sc.moonPhase]) continue;
+    assert.strictEqual(Pirgo.createScene({ ...o, seed }).moonPhase, sc.moonPhase, 'same seed, same phase');
+    const f = sc.render(), n = { left: 0, right: 0, dark: 0 }, mid = sc.sunU * sc.cols;
+    for (let i = 0; i < sc.hRow * sc.cols; i++) {
+      const ch = String.fromCharCode(f.chars[i]), c = f.colors[i];
+      if (ch === ':') n.dark++;
+      if (ch !== 'o' && ch !== '@') continue;
+      n[(i % sc.cols) + 0.5 < mid ? 'left' : 'right']++;
+      assert.ok(Math.max(c >> 16, c & 255) - Math.min(c >> 16, c & 255) < 40, 'the moon is pale');
+    }
+    byPhase[sc.moonPhase] = n;
+  }
+  const p = byPhase, lit = (n) => n.left + n.right;
+  assert.strictEqual(Object.keys(p).length, 7, 'seeds reach every phase');
+  assert.strictEqual(p.full.dark, 0, 'a full moon has no shadow');
+  for (const w of ['waxing', 'waning']) {
+    const quarter = p[w === 'waxing' ? 'first quarter' : 'last quarter'], near = w === 'waxing' ? 'right' : 'left', far = w === 'waxing' ? 'left' : 'right';
+    assert.ok(lit(p[w + ' crescent']) > 0 && lit(p[w + ' crescent']) < lit(quarter), w + ' crescent is a sliver');
+    assert.ok(lit(quarter) < lit(p[w + ' gibbous']) && lit(p[w + ' gibbous']) < lit(p.full), w + ' gibbous is nearly full');
+    assert.ok(quarter[far] === 0 && p[w + ' crescent'][far] === 0 && p[w + ' gibbous'][near] > p[w + ' gibbous'][far], w + ' moons are lit on the ' + near);
+  }
+  const moonlit = Pirgo.createScene({ ...o, seed: 7, moon: true }), none = Pirgo.createScene({ ...o, seed: 7 });
+  let glints = 0;
+  for (let i = 0; i < 20; i++) {
+    moonlit.step(0.1); none.step(0.1);
+    const a = moonlit.render().colors, b = none.render().colors;
+    for (let j = (none.hRow + 1) * 140; j < a.length; j++) if (a[j] !== b[j]) glints++;
+  }
+  assert.ok(glints > 0, 'the moon glitters on the water');
+}
+
+// cloud density: more cloud as it rises, sea untouched, and never brighter than a light grey
+{
+  const covers = [], seas = [];
+  for (const clouds of [0, 0.25, 0.5, 0.75, 1]) {
+    let cover = 0, sea = '';
+    for (const seed of [1, 7, 42]) {
+      const sc = Pirgo.createScene({ seed, cols: 100, rows: 34, clouds });
+      const f = sc.render(), n = sc.hRow * 100;
+      for (let i = 0; i < n; i++) {
+        if (f.chars[i] === 32) continue;
+        cover += 1 / (n * 3);
+        assert.ok((f.colors[i] >> 16) <= 170, 'clouds stay dimmer than white');
+      }
+      if (clouds === 1) assert.ok(/[^ ]/.test(Pirgo.toLines(f)[sc.hRow - 1]), 'clouds reach down to the horizon');
+      sea += Pirgo.toLines(f).slice(sc.hRow).join('');
+    }
+    covers.push(cover); seas.push(sea);
+  }
+  for (let i = 1; i < covers.length; i++) assert.ok(covers[i] > covers[i - 1], 'denser setting, more cloud: ' + covers);
+  assert.ok(covers[0] < 0.1 && covers[4] > 0.85, 'from almost clear to overcast: ' + covers);
+  assert.ok(seas.every((x) => x === seas[0]), 'cloud density leaves the sea alone');
+  const sc = Pirgo.createScene({ seed: 7 });
+  assert.strictEqual(sc.clouds, 0.5);
+  sc.setClouds(3); assert.strictEqual(sc.clouds, 1, 'density is clamped');
+  sc.setClouds(); assert.strictEqual(sc.clouds, 0.5, 'back to the default');
+}
+
 // waves off: the sea keeps moving but never whitens, breaks or throws spray
 {
   const foamIn = (sc) => {
@@ -249,6 +353,103 @@ for (const seed of [1, 42, 'cliffs']) {
   shore.step(0.1);
   assert.ok(shore.particles.length < 50, 'showing the rocks again does not set off a burst of old splashes');
   assert.ok(/#/.test(Pirgo.toLines(shore.render()).slice(shore.hRow + 1).join('')), 'the rocks come back');
+}
+
+// rain: falls from the top, lands in the foreground, and only some drops splash
+{
+  const wet = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, warmup: 0 });
+  const dry = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, warmup: 0 });
+  wet.setRain(true);
+  let landed = 0, splashes = 0, before = new Set();
+  for (let i = 0; i < 300; i++) {
+    const drips = new Set(wet.drips);
+    wet.step(1 / 30); dry.step(1 / 30);
+    if (i === 0) assert.ok(wet.drops.length && wet.drops.every((d) => d.v < 0.1), 'drops start at the top');
+    const now = new Set(wet.drops);
+    for (const d of before) if (!now.has(d)) { landed++; assert.ok(d.land > 0.6 && d.land <= 1, 'lands in the foreground'); }
+    splashes += new Set(wet.drips.filter((p) => !drips.has(p)).map((p) => p.floor)).size;
+    before = now;
+    const lines = Pirgo.toLines(wet.render());
+    assert.ok(!lines[wet.hRow].includes('|'), 'rain never breaks the horizon');
+    if (i === 60) assert.ok(/\|/.test(lines.join('')) && /,/.test(lines.join('')), 'rain is drawn, near and far');
+    assert.ok(wet.farDrops.length < 100 && wet.farDrops.every((d) => d.land < 0.7), 'background drops land further out, and stay limited in number');
+  }
+  assert.ok(splashes > landed * 0.2 && splashes < landed * 0.5, `some drops splash (${splashes} of ${landed})`);
+  wet.setRain(false);
+  for (let i = 0; i < 120; i++) { wet.step(1 / 30); dry.step(1 / 30); }
+  assert.strictEqual(wet.drops.length + wet.farDrops.length + wet.drips.length, 0, 'the rain stops');
+  assert.deepStrictEqual(Pirgo.toLines(wet.render()), Pirgo.toLines(dry.render()), 'rain changes nothing else');
+}
+
+// rain intensity: near and far rain both scale with it, and 1 is the default
+{
+  const inAir = (rainAmount) => {
+    const sc = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, rain: true, rainAmount });
+    let near = 0, far = 0;
+    for (let i = 0; i < 100; i++) { sc.step(0.1); near += sc.drops.length; far += sc.farDrops.length; }
+    return [near, far];
+  };
+  const base = inAir(1), half = inAir(0.5), tenth = inAir(0.1);
+  assert.deepStrictEqual(inAir(undefined), base, 'the default is the normal amount');
+  for (const k of [0, 1]) {
+    assert.ok(Math.abs(half[k] / base[k] - 0.5) < 0.1, 'half the rain: ' + half[k] / base[k]);
+    assert.ok(Math.abs(tenth[k] / base[k] - 0.1) < 0.04, 'a tenth of the rain: ' + tenth[k] / base[k]);
+  }
+  const sc = Pirgo.createScene({ seed: 7 });
+  sc.setRainAmount(9); assert.strictEqual(sc.rainAmount, 1, 'intensity is clamped');
+  sc.setRainAmount(0); assert.strictEqual(sc.rainAmount, 0.01, 'at both ends');
+  sc.setRainAmount(0.05); assert.strictEqual(sc.rainAmount, 0.05, 'low settings are kept');
+  sc.setRainAmount(); assert.strictEqual(sc.rainAmount, 1, 'back to the default');
+}
+
+// rain blends with the clouds: it tints them but keeps their characters, and shows in full in the gaps
+{
+  const wet = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, clouds: 0.8, rain: true });
+  const dry = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, clouds: 0.8 });
+  let tinted = 0, inGaps = 0;
+  const tint = { '.': [0, 0], '-': [0, 0], '=': [0, 0], '#': [0, 0] };   // thin → thick: total colour change, cells
+  for (let i = 0; i < 40; i++) {
+    wet.step(0.1); dry.step(0.1);
+    const w = wet.render(), d = dry.render();
+    for (let j = 0; j < wet.hRow * 100; j++) {
+      if (d.chars[j] === 32) { if (w.chars[j] !== 32) inGaps++; continue; }
+      assert.strictEqual(w.chars[j], d.chars[j], 'a raindrop must not replace a cloud character');
+      if (w.colors[j] === d.colors[j]) continue;
+      tinted++;
+      const k = tint[String.fromCharCode(d.chars[j])], a = w.colors[j], b = d.colors[j];
+      k[0] += Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255));
+      k[1]++;
+    }
+  }
+  const mean = Object.values(tint).map(([sum, n]) => sum / n);
+  assert.ok(Object.values(tint).every(([, n]) => n > 20), 'every thickness of cloud gets rained on');
+  for (let i = 1; i < 4; i++) assert.ok(mean[i] < mean[i - 1], 'the thicker the cloud, the weaker the tint: ' + mean);
+  assert.ok(tinted > 0 && inGaps > 0, `rain tints clouds (${tinted}) and shows in the gaps (${inGaps})`);
+}
+
+// rain dims the sun, its glow in the sky and its reflection on the water, with clouds or without
+for (const sky of [false, true]) {
+  const wet = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, sun: true, sky, rain: true });
+  const dry = Pirgo.createScene({ seed: 7, cols: 100, rows: 34, sun: true, sky });
+  // total red light above and below the horizon, leaving out the raindrops themselves
+  const light = (sc) => {
+    sc.drops.length = sc.farDrops.length = sc.drips.length = 0;
+    const { colors, chars, cols } = sc.render(), sum = [0, 0];
+    for (let i = 0; i < colors.length; i++) if (chars[i] !== 32) sum[i < sc.hRow * cols ? 0 : 1] += colors[i] >> 16;
+    return sum;
+  };
+  const w = [0, 0], d = [0, 0];
+  for (let i = 0; i < 40; i++) {
+    wet.step(0.1); dry.step(0.1);
+    light(wet).forEach((v, k) => { w[k] += v; });
+    light(dry).forEach((v, k) => { d[k] += v; });
+  }
+  assert.ok(w[0] < d[0], 'dimmer sun and sky');
+  assert.ok(w[1] < d[1], 'weaker reflection on the water');
+  wet.setRain(false);
+  for (let i = 0; i < 80; i++) { wet.step(0.1); dry.step(0.1); }
+  light(wet); light(dry);
+  assert.deepStrictEqual(wet.frame.colors, dry.frame.colors, 'full sunshine returns after the rain');
 }
 
 // text seeds work

@@ -6,7 +6,7 @@
 <title>pirgo</title>
 <meta name="claude:search" content="Animated ASCII seascape seen from a rocky shore: swells roll in from a crisp horizon under a clear sky (or, with the sky setting on, an overcast one), break into foam and throw spray off the rocks, drawn in a minimal high-contrast character style and generated procedurally so it never loops. A small control panel sets the character resolution, frames per second, coloured or plain text, and the seed that shapes the coastline. Terminal-style text animation, generative ocean scene.">
 <meta name="description" content="Procedurally generated ASCII seascape: waves rolling in from the horizon and crashing on a rocky shore.">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="web/style.css">
 </head>
 <body>
@@ -25,14 +25,21 @@
   <input type="range" id="fps" min="1" max="60" step="1" value="24">
 
   <label class="check"><input type="checkbox" id="color" checked> Coloured text</label>
-  <label class="check" title="Light grey background (l)"><input type="checkbox" id="light"> Light background</label>
   <label class="check" title="Breaking waves; off leaves a calm sea (w)"><input type="checkbox" id="waves" checked> Waves</label>
   <label class="check" title="The rocky shore; off leaves open sea with nothing to crash on (o)"><input type="checkbox" id="rocks" checked> Rocks</label>
   <label class="check" title="Clouds in the sky (k)"><input type="checkbox" id="sky"> Sky</label>
+  <label for="clouds">Cloud density <output id="cloudsOut"></output></label>
+  <input type="range" id="clouds" min="0" max="100" step="1" value="50">
+  <label class="check" title="Rain falling into the foreground (n)"><input type="checkbox" id="rain"> Rain</label>
+  <label for="rainAmount">Rain intensity <output id="rainAmountOut"></output></label>
+  <input type="range" id="rainAmount" min="1" max="100" step="1" value="100">
   <label class="check"><input type="checkbox" id="sun" checked> Sun</label>
   <label for="sunHue">Sun colour <output id="sunHueOut"></output></label>
   <input type="range" id="sunHue" class="hue" min="0" max="359" step="1" value="34">
+  <label for="sunSize">Sun size <output id="sunSizeOut"></output></label>
+  <input type="range" id="sunSize" min="50" max="300" step="1" value="100">
   <label class="check" title="The sun's colour turns 30° every second (m)"><input type="checkbox" id="mlg"> MLG</label>
+  <label class="check" title="A pale moon instead of the sun; the seed picks its phase (l)"><input type="checkbox" id="moon"> Moon</label>
   <label class="check"><input type="checkbox" id="gulls" checked> Gulls</label>
 
   <label for="seed">Seed</label>
@@ -45,7 +52,7 @@
     <button type="button" id="pause" title="Pause (space)">pause</button>
     <button type="button" id="share" title="Copy a link with these settings">copy link</button>
   </div>
-  <p class="keys">keys: + − fps · [ ] resolution · c colour · l light · k sky · s sun · m MLG · w waves · o rocks · g gulls · space pause · r reseed · h hide</p>
+  <p class="keys">keys: + − fps · [ ] resolution · c colour · k sky · n rain · s sun · l moon · m MLG · w waves · o rocks · g gulls · space pause · r reseed · h hide</p>
 </form>
 <button type="button" id="show" title="Show controls (h)" hidden>controls</button>
 

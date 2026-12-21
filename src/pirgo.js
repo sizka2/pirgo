@@ -148,9 +148,9 @@
     return rgb(Math.round(ar + ((b >> 16) - ar) * t), Math.round(ag + (((b >> 8) & 255) - ag) * t), Math.round(ab + ((b & 255) - ab) * t));
   }
 
-  const SKY_RAMP = gradient([                      // dark overcast → lit cloud → highlight
-    [44, 47, 55], [58, 62, 71], [74, 78, 88], [92, 96, 106], [112, 116, 125],
-    [134, 138, 146], [158, 162, 169], [184, 187, 192], [210, 212, 216], [232, 234, 237],
+  const SKY_RAMP = gradient([                      // dark overcast → lit cloud → light grey highlight
+    [44, 47, 55], [56, 60, 69], [69, 73, 82], [83, 87, 96], [97, 101, 110],
+    [111, 115, 123], [125, 129, 137], [139, 143, 150], [152, 156, 162], [164, 167, 173],
   ], 48);
   const SEA_RAMP = gradient([                      // trough → crest
     [16, 56, 84], [18, 76, 110], [20, 98, 134], [26, 122, 156], [44, 150, 176], [84, 184, 202], [150, 220, 230],
@@ -161,6 +161,16 @@
   const SUN_COL = rgb(255, 196, 120);                 // warm orange: a low sun behind thin cloud
   const SUN_CORE_COL = rgb(255, 222, 160);            // the brighter centre of the disc
   const GLINT_COL = rgb(250, 206, 140);
+  const MOON_COL = rgb(196, 206, 224);                // the moon: pale, cool silver
+  const MOON_CORE_COL = rgb(228, 233, 242);
+  const MOON_GLINT_COL = rgb(188, 204, 226);
+  const MOON_DARK_COL = rgb(70, 78, 94);              // the part in shadow, just visible
+  // the phases a seed can pick, by how far through the cycle they are (0 new, 0.5 full);
+  // the new moon is left out, as there would be nothing to see
+  const MOON_PHASES = [
+    ['waxing crescent', 0.15], ['first quarter', 0.25], ['waxing gibbous', 0.35], ['full', 0.5],
+    ['waning gibbous', 0.65], ['last quarter', 0.75], ['waning crescent', 0.85],
+  ];
   const SUN_HUE = 34;                                 // the hue (degrees) of the three sun colours above
   const SUN_HUE_FROM = 350, SUN_HUE_SPAN = 55;        // a seed's own sun: pinkish red (350°) round to yellow (45°)
   const MLG_SPIN = 30;
@@ -187,7 +197,7 @@
     tone('.', rgb(64, 68, 76)),
     tone('-', rgb(92, 96, 104)),
     tone('=', rgb(128, 132, 140)),
-    tone('#', rgb(236, 238, 240)),                  // highlights: the only bright white in the sky
+    tone('#', rgb(164, 167, 173)),                  // highlights: a light grey, never white
   ];
   const SEA = [                                      // trough → crest
     tone(' ', 0),
@@ -206,11 +216,25 @@
   const GULL_DOWN = tone('^', 0);                     // wings at the bottom of a flap
   const SUN_CORE = tone('@', 0);
   const SUN_RIM = tone('o', 0);
+  const MOON_DARK = tone(':', 0);
   const FLECK = tone(':', rgb(150, 204, 216));        // first flecks of white on a crest that is starting to break
   const FOAM = [tone('o', rgb(214, 224, 228)), tone('@', rgb(248, 250, 250))];
   const ROCK = [tone('#', rgb(56, 54, 52)), tone('%', rgb(78, 74, 70))];
   const SHORE = tone('#', rgb(168, 158, 144));         // lit top edge of the stone
   const SPRAY = [tone('.', rgb(200, 212, 218)), tone(':', rgb(222, 230, 234)), tone('*', rgb(244, 247, 248)), tone('@', rgb(255, 255, 255))];
+  const RAIN = tone('|', 0);                           // a falling drop, shaded by how near it is
+  const RAIN_FAR = [tone('.', 0), tone(',', 0)];       // tiny drops in the background
+  const RAIN_DRIP = tone('.', rgb(196, 214, 228));     // a droplet thrown up where one lands
+  const RAIN_RAMP = gradient([[70, 90, 112], [104, 128, 152], [150, 174, 196]], 16);
+  const RAIN_RATE = 110;                               // drops per second on a 110×34 screen
+  const RAIN_FAR_RATE = 90;                            // background drops per second, likewise
+  // how much a drop tints the cloud it falls through: strongly where it's thin, barely where it's thick
+  const RAIN_IN_CLOUD = new Float32Array(128).fill(0.3);   // (the default is for the sun and the gulls)
+  [['.', 0.9], ['-', 0.65], ['=', 0.4], ['#', 0.18]].forEach(([ch, k]) => { RAIN_IN_CLOUD[ch.charCodeAt(0)] = k; });
+  const RAIN_SUN_DIM = 0.25;                           // how much rain dims the sun's disc...
+  const RAIN_GLOW_DIM = 0.5;                           // ...and its light on the sky and the water
+  const RAIN_SPLASH = 0.35;                            // the chance that a drop splashes where it lands
+  const RAIN_FROM = 0.68;                              // drops land from here (share of the screen height) down
 
   // --------------------------------------------------------------- scene ---
 
@@ -222,21 +246,33 @@
      * @param {number} [opts.rows=24]
      * @param {number} [opts.warmup=3]      seconds simulated up front so the sea starts busy
      * @param {boolean} [opts.sun=false]    a faint sun in the sky, with shimmer on the water below it
+     * @param {boolean} [opts.moon=false]   a pale moon in the sun's place, in a phase picked by the seed;
+     *                                      only one of the two can be up, and the moon wins if both are asked for
      * @param {number}  [opts.sunHue]       hue of the sun and its reflection, in degrees (0–359);
      *                                      by default the seed picks one from pinkish red to yellow (350°–45°)
+     * @param {number}  [opts.sunSize=1]    size of the sun and of its ring of dots, 0.5–3 times the normal size
      * @param {boolean} [opts.mlg=false]    MLG mode: the sun's hue turns 30° every second
      * @param {boolean} [opts.gulls=false]  a small flock of gulls wheeling over the sea
-     * @param {boolean} [opts.sky=true]     the overcast cloud deck; off leaves a clear sky, with
-     *                                      a scatter of sun-coloured dots around the sun
+     * @param {boolean} [opts.sky=true]     the overcast cloud deck; off leaves a clear sky,
+     *                                      just the sun and its ring of dots
+     * @param {number}  [opts.clouds=0.5]   how much of the sky the clouds cover, from 0 (almost none) to 1
      * @param {boolean} [opts.waves=true]   breaking waves; off keeps the sea calm: it still moves,
      *                                      but swells stay low and never whiten, break or throw spray
      * @param {boolean} [opts.rocks=true]   the rocky shore; off leaves open sea down to the bottom of
      *                                      the screen, where swells roll on without crashing
+     * @param {boolean} [opts.rain=false]   rain falling from the top of the screen into the foreground,
+     *                                      where some of the drops throw up a tiny splash
+     * @param {number}  [opts.rainAmount=1] how hard it rains, from 0.01 to 1 (full rain)
      */
     constructor(opts) {
       opts = opts || {};
       this.seed = seedFrom(opts.seed);
-      this.sun = !!opts.sun;
+      this.moon = !!opts.moon;
+      this.sun = !!opts.sun && !this.moon;
+      // its own random stream too: [name, position in the cycle]
+      const phase = MOON_PHASES[Math.floor(mulberry32(this.seed ^ 0x300e)() * MOON_PHASES.length)];
+      this.moonPhase = phase[0];
+      this.moonCycle = phase[1];
       // where the sun sits: its own random stream, so turning it on changes nothing else
       const sr = mulberry32(this.seed ^ 0x5e11);
       this.sunU = 0.25 + 0.5 * sr();                      // across the screen
@@ -244,12 +280,23 @@
       this.sunVis = 1;
       this.defaultSunHue = Math.round(SUN_HUE_FROM + SUN_HUE_SPAN * sr()) % 360;   // after the position: those stay put
       this.setSunHue(opts.sunHue);
+      this.setSunSize(opts.sunSize);
       this.mlg = !!opts.mlg;
       this.gulls = !!opts.gulls;
       this.sky = opts.sky == null ? true : !!opts.sky;
+      this.setClouds(opts.clouds);
       this.waves = opts.waves == null ? true : !!opts.waves;
       this.rocks = opts.rocks == null ? true : !!opts.rocks;
       this.surf = this.waves ? 1 : 0;                     // eases to 0 when waves go off: whitecaps, foam, spray
+      this.rain = !!opts.rain;
+      this.setRainAmount(opts.rainAmount);
+      this.gloom = this.rain ? 1 : 0;                     // eases to 1 in rain: dims the sun and its reflection
+      this.rrng = mulberry32(this.seed ^ 0x7a19);         // own stream: rain changes nothing else
+      this.drops = [];                                    // falling
+      this.farDrops = [];                                 // falling in the background
+      this.farDue = 0;
+      this.drips = [];                                    // splash droplets
+      this.rainDue = 0;                                   // drops owed, carried over between ticks
       this._initFlock();
       this.rng = mulberry32(this.seed ^ 0x9e3779b9);
       this.t = 0;
@@ -428,6 +475,7 @@
       const cols = this.cols;
       this.t += dt;
       if (this.gulls) this._flyFlock(dt);
+      this._fallRain(dt);
 
       this.nextSwell -= dt;
       if (this.nextSwell <= 0) this._spawnSwell();
@@ -507,6 +555,57 @@
           life: 0.8 + r() * 1.4,
           floor: top + 0.01,
         });
+      }
+    }
+
+    // ------------------------------------------------------------- rain ---
+    // Screen space, like the spray. Each drop has its own landing height in the foreground;
+    // the lower it lands, the nearer it is, so the faster it falls and the brighter it's drawn.
+    // Many tiny drops fall slowly in the background too, and vanish into the sea further out.
+
+    _fallRain(dt) {
+      const r = this.rrng, { drops, drips } = this;
+      const gloom = this.rain ? 1 : 0;
+      this.gloom += (gloom - this.gloom) * Math.min(1, dt * 1.5);
+      if (Math.abs(gloom - this.gloom) < 0.001) this.gloom = gloom;
+      if (this.rain) {
+        for (this.rainDue += RAIN_RATE * this.rainAmount * this.density * dt; this.rainDue >= 1; this.rainDue--) {
+          const near = r(), speed = 1.3 + 0.7 * near;
+          drops.push({ u: r(), v: -r() * speed * dt, speed, near, land: RAIN_FROM + (1 - RAIN_FROM) * near });
+        }
+        for (this.farDue += RAIN_FAR_RATE * this.rainAmount * this.density * dt; this.farDue >= 1; this.farDue--) {
+          const near = r(), speed = 0.6 + 0.3 * near;
+          this.farDrops.push({
+            u: r(), v: -r() * speed * dt, speed, near, tn: RAIN_FAR[r() < 0.5 ? 0 : 1],
+            land: HORIZON + 0.04 + (RAIN_FROM - HORIZON - 0.04) * near,
+          });
+        }
+      }
+      const fd = this.farDrops;
+      for (let i = fd.length - 1; i >= 0; i--) {
+        fd[i].v += fd[i].speed * dt;
+        if (fd[i].v >= fd[i].land) { fd[i] = fd[fd.length - 1]; fd.pop(); }
+      }
+      for (let i = drips.length - 1; i >= 0; i--) {
+        const p = drips[i];
+        p.vv += 2 * dt;
+        p.u += p.vu * dt;
+        p.v += p.vv * dt;
+        if (p.v > p.floor) { drips[i] = drips[drips.length - 1]; drips.pop(); }
+      }
+      for (let i = drops.length - 1; i >= 0; i--) {
+        const d = drops[i];
+        d.v += d.speed * dt;
+        if (d.v < d.land) continue;
+        drops[i] = drops[drops.length - 1];
+        drops.pop();
+        if (r() >= RAIN_SPLASH) continue;
+        for (let k = 2 + Math.floor(r() * 3); k > 0; k--) {   // 2–4 droplets, up a row or two and down again
+          drips.push({
+            u: d.u, v: d.land, floor: d.land,
+            vu: (r() - 0.5) * 0.6 * (this.rows / this.cols), vv: -(0.2 + r() * 0.2) * (0.7 + 0.5 * d.near),
+          });
+        }
       }
     }
 
@@ -617,18 +716,42 @@
     /** Breaking waves (on), or a calm sea that still moves but never forms white crests (off). */
     setWaves(on) { this.waves = !!on; }
 
+    /** Start the rain, or stop it: drops already in the air still land. */
+    setRain(on) { this.rain = !!on; }
+
+    /** How hard it rains, near and far: 0.01 to 1 (full rain). Leave it out for the default, 1. */
+    setRainAmount(amount) {
+      amount = amount == null || amount === '' ? NaN : Number(amount);
+      this.rainAmount = isFinite(amount) ? clamp(amount, 0.01, 1) : 1;
+    }
+
     /** Show or hide the flock of gulls. */
     setGulls(on) { this.gulls = !!on; }
 
-    /** Show or hide the sun (and its shimmer on the water). */
+    /** Show or hide the sun (and its shimmer on the water). Showing it hides the moon. */
     setSun(on) {
       this.sun = !!on;
+      if (this.sun) this.moon = false;
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
+    /** Show or hide the moon (and its shimmer on the water). Showing it hides the sun. */
+    setMoon(on) {
+      this.moon = !!on;
+      if (this.moon) this.sun = false;
       this.skyT = NaN;                                    // redraw the sky now
     }
 
     /** Show the clouds (on), or clear the sky, leaving a scatter of sun-coloured dots around the sun (off). */
     setSky(on) {
       this.sky = !!on;
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
+    /** Cloud density while the sky is on: 0 (almost none) to 1 (overcast). Leave it out for the default, 0.5. */
+    setClouds(density) {
+      density = density == null || density === '' ? NaN : Number(density);
+      this.clouds = isFinite(density) ? clamp(density, 0, 1) : 0.5;
       this.skyT = NaN;                                    // redraw the sky now
     }
 
@@ -645,6 +768,16 @@
       this.skyT = NaN;                                    // redraw the sky now
     }
 
+    /**
+     * Size of the sun, 0.5 to 3 times the normal size; the reach of its dots and its glow grows with it.
+     * Leave it out for the default, 1. The moon keeps its own size.
+     */
+    setSunSize(size) {
+      size = size == null || size === '' ? NaN : Number(size);
+      this.sunSize = isFinite(size) ? clamp(size, 0.5, 3) : 1;
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
     _hue(deg) {
       this.sunHue = ((deg % 360) + 360) % 360;
       const shift = this.sunHue - SUN_HUE;
@@ -655,24 +788,46 @@
 
     // ----------------------------------------------------------- render ---
 
+    /** Colours of whichever of the sun and moon is up, and how strongly it lights its surroundings (0–1). */
+    _light() {
+      if (!this.moon) return { col: this.sunCol, core: this.sunCoreCol, glint: this.glintCol, power: 1 };
+      const lit = (1 - Math.cos(TAU * this.moonCycle)) / 2;   // the share of the disc that is lit
+      return { col: MOON_COL, core: MOON_CORE_COL, glint: MOON_GLINT_COL, power: 0.45 + 0.5 * lit };
+    }
+
+    /** Glyph and colour of a cell inside the disc: dx, dy from its centre in radii, d = their length. */
+    _discCell(dx, dy, d) {
+      if (!this.moon) return d < 0.55 ? [SUN_CORE, this.sunCoreCol] : [SUN_RIM, this.sunCol];
+      // the edge of the shadow is half an ellipse; the lit side is the right while waxing, the left while waning
+      const side = this.moonCycle < 0.5 ? dx : -dx;
+      if (side < Math.cos(TAU * this.moonCycle) * Math.sqrt(1 - dy * dy)) return [MOON_DARK, MOON_DARK_COL];
+      return d < 0.75 ? [SUN_CORE, MOON_CORE_COL] : [SUN_RIM, MOON_COL];
+    }
+
     /**
-     * One sky cell with the clouds off: the sun's disc, unclouded, and around it a scatter of
-     * dots in the sun's colour, dense next to the disc and thinning out, the way the clouds
-     * there catch its light. The dots twinkle slowly.
+     * The scatter of dots around the sun or moon, in its colour: dense next to the disc and thinning out,
+     * twinkling slowly. Returns the dot's colour for a cell d disc radii away, or -1 for none.
      */
+    _sunDot(i, x, y, d) {
+      if (d >= 6 || y === this.hRow - 1) return -1;        // none touching the horizon
+      const glow = Math.exp(-(d - 1) * (d - 1) / 4) * (1 - RAIN_GLOW_DIM * this.gloom) * this.lit.power;   // the same falloff as the glow on the clouds
+      const twinkle = noise3c(this.nTwinkle, i, this.seed + 96, x * 0.9, y * 1.7, this.t * 0.25);
+      if (hash3(this.seed + 97, x, y, 0) < 0.7 * glow && twinkle > 0.3) return mixRgb(SKY_RAMP[0], this.lit.col, 0.35 + 0.6 * glow);
+      return -1;
+    }
+
+    /** One sky cell with the clouds off: the sun's or moon's disc, unclouded, and the dots around it. */
     _clearSkyCell(i, x, y, sunX, sunY, sunR, put) {
       const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;  // cells are about twice as tall as wide
       const d = Math.sqrt(dx * dx + dy * dy) / sunR;
-      if (d < 1) { put(i, d < 0.55 ? SUN_CORE : SUN_RIM, d < 0.55 ? this.sunCoreCol : this.sunCol); return; }
-      if (d < 6) {
-        const glow = Math.exp(-(d - 1) * (d - 1) / 4);     // the same falloff as the glow on the clouds
-        const twinkle = noise3c(this.nTwinkle, i, this.seed + 96, x * 0.9, y * 1.7, this.t * 0.25);
-        if (hash3(this.seed + 97, x, y, 0) < 0.7 * glow && twinkle > 0.3) {
-          put(i, SKY[1], mixRgb(SKY_RAMP[0], this.sunCol, 0.35 + 0.6 * glow));
-          return;
-        }
+      if (d < 1) {
+        const [tn, c] = this._discCell(dx / sunR, dy / sunR, d);
+        put(i, tn, mixRgb(SKY_RAMP[0], c, 1 - RAIN_SUN_DIM * this.gloom));
+        return;
       }
-      put(i, SKY[0]);
+      const dot = this._sunDot(i, x, y, d);
+      if (dot >= 0) put(i, SKY[1], dot);
+      else put(i, SKY[0]);
     }
 
     /** Rasterise the current state. Returns {cols, rows, chars, colors} (reused between calls). */
@@ -680,7 +835,8 @@
       const { cols, rows, hRow, rock, rockTop, wash, dens, swells, rocks } = this;
       const active = this._active || (this._active = []);
       const sunCol = this.sunU * cols;
-      const { sunCol: SUN_COL, sunCoreCol: SUN_CORE_COL, glintCol: GLINT_COL } = this;   // hued by setSunHue
+      const shining = this.sun || this.moon;               // they share a place in the sky; only one is up
+      const lit = this.lit = this._light(), LIGHT_COL = lit.col, GLINT_COL = lit.glint;
       if (!this._rot || this._rot[0].length < swells.length) {
         const m = Math.max(64, swells.length * 2);
         this._rot = [new Float64Array(m), new Float64Array(m), new Float64Array(m), new Float64Array(m)];
@@ -688,6 +844,7 @@
       const [sn, cs, sd, cd] = this._rot;
       const { chars, colors } = this.frame;
       const s = this.seed, t = this.t;
+      const disc = 1 - RAIN_SUN_DIM * this.gloom, glow = (1 - RAIN_GLOW_DIM * this.gloom) * lit.power;   // rain dims the sun and moon
       const put = (i, tn, col) => { chars[i] = tn.ch; colors[i] = col === undefined ? tn.col : col; };
 
       // the horizon's shape: high (+1) where an incoming crest stands up, low (-1) in some
@@ -717,9 +874,9 @@
       for (let x = 0; x < cols; x++) {
         const tn = hy[x] > 0 ? HORIZON_HIGH : hy[x] < 0 ? HORIZON_LOW : HORIZON_LINE;
         let hc = hy[x] > 0 ? mixRgb(tn.col, WHITECAP, hcap[x] * 1.3) : tn.col;
-        if (this.sun) {
+        if (shining) {
           const dx = (x + 0.5 - this.sunU * cols) / Math.max(2, cols * 0.03);
-          hc = mixRgb(hc, GLINT_COL, 0.45 * Math.exp(-dx * dx) * this.sunVis);
+          hc = mixRgb(hc, GLINT_COL, 0.45 * Math.exp(-dx * dx) * this.sunVis * glow);
         }
         put(hRow * cols + x, tn, hc);
       }
@@ -730,37 +887,44 @@
       if (!(Math.abs(t - this.skyT) < 0.1)) {
         this.skyT = t;
         const sunX = this.sunU * cols, sunY = hRow * (1 - this.sunUp);
-        const sunR = Math.max(1.6, cols * 0.022);           // disc radius, in columns
+        // disc radius, in columns (the dots and glow reach out to 6 radii); the moon is bigger, so its phase can be made out
+        const sunR = this.moon ? Math.max(2.4, Math.min(cols * 0.035, hRow * 0.6))
+          : Math.max(1.6, Math.max(1.6, cols * 0.022) * this.sunSize);
         let visSum = 0, visN = 0;
+        // cloud density raises or lowers the whole noise field against the fixed tone thresholds
+        const cover = (this.clouds - 0.5) * (this.clouds < 0.5 ? 0.7 : 0.4);
         for (let y = 0; y < hRow; y++) {
           const up = (hRow - y - 0.5) / hRow;               // 0 at horizon → 1 at top
           const depth = 1 / (up + 0.2);
           for (let x = 0; x < cols; x++) {
             const i = y * cols + x;
-            if (y === hRow - 1) { put(i, SKY[0]); continue; } // keep a clear row above the horizon
             if (!this.sky) {                                 // clear sky: only the sun, ringed with dots
-              if (this.sun) this._clearSkyCell(i, x, y, sunX, sunY, sunR, put);
+              if (shining) this._clearSkyCell(i, x, y, sunX, sunY, sunR, put);
               else put(i, SKY[0]);
               continue;
             }
             const u = (x + 0.5) / cols;
-            const n = fbm3(s + 90, (u - 0.5) * depth * 1.4 - t * 0.02, depth * 1.1, t * 0.02, 3);
+            const n = fbm3(s + 90, (u - 0.5) * depth * 1.4 - t * 0.02, depth * 1.1, t * 0.02, 3) + cover;
             // an S-curve keeps cloud edges defined; a fine grain breaks up flat areas
             const grain = noise3c(this.nGrain, i, s + 95, x * 0.9, y * 1.7, t * 0.08) - 0.5;
             const lit = smoothstep(0.42, 0.72, n) + grain * 0.24;
             const tn = SKY[n < 0.36 ? 0 : n < 0.45 ? 1 : n < 0.56 ? 2 : n < 0.7 ? 3 : 4];
             let col = shade(SKY_RAMP, lit * 0.94);
-            if (this.sun) {
+            if (shining) {
               const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;   // cells are about twice as tall as wide
               const d = Math.sqrt(dx * dx + dy * dy) / sunR;
               if (d < 6) {
                 const thin = 1 - 0.75 * smoothstep(0.45, 0.8, n);   // thick cloud hides it
                 if (d < 1.6) { visSum += thin; visN++; }
                 if (d < 1) {
-                  put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(col, d < 0.55 ? SUN_CORE_COL : SUN_COL, 0.85 * thin));
+                  const [dt, dc] = this._discCell(dx / sunR, dy / sunR, d);
+                  put(i, dt, mixRgb(col, dc, 0.85 * thin * disc));
                   continue;
                 }
-                col = mixRgb(col, SUN_COL, 0.45 * Math.exp(-(d - 1) * (d - 1) / 4) * thin);
+                // the dots around the sun show in the gaps and through the thinnest cloud
+                const dot = n < 0.45 ? this._sunDot(i, x, y, d) : -1;
+                if (dot >= 0) { put(i, SKY[1], dot); continue; }
+                col = mixRgb(col, LIGHT_COL, 0.45 * Math.exp(-(d - 1) * (d - 1) / 4) * thin * glow);
               }
             }
             put(i, tn, col);
@@ -850,11 +1014,11 @@
           let k = val < 0.18 ? 0 : val < 0.32 ? 1 : val < 0.5 ? 2 : val < 0.72 ? 3 : 4;
           // sun shimmer: a path of twinkling glints below the sun, widening toward the viewer
           let glint = 0;
-          if (this.sun) {
+          if (shining) {
             const dx = (x + 0.5 - sunCol) / (cols * (0.012 + 0.07 * (y - hRow) / (rows - hRow)));
             if (dx * dx < 6) {
               const tw = noise3c(this.nGlint, i, s + 110, X * 0.8, zm * 1.4, t * 2.4);     // fast flicker
-              glint = smoothstep(0.56, 0.82, tw + 0.25 * val) * Math.exp(-dx * dx) * this.sunVis;
+              glint = smoothstep(0.56, 0.82, tw + 0.25 * val) * Math.exp(-dx * dx) * this.sunVis * glow;
               if (glint > 0.15 && k < 2) k = 2;                // a glint shows even on flat water
             }
           }
@@ -869,6 +1033,29 @@
           if (glint > 0) col = mixRgb(col, GLINT_COL, glint * 0.8);
           put(i, SEA[Math.max(k, white > 0.06 ? 3 : 0)], col);
         }
+      }
+
+      // rain: short streaks (two rows for the nearer drops), then the splashes. Like the spray,
+      // it never breaks the horizon line. The tiny background drops go first, and behind the rocks
+      const nCloud = this.sky ? nSky : 0;
+      const putRain = (i, tn, col) => {
+        // over a cloud the drop only tints it (more where it's thin), keeping the cloud's own character; it shows in full in the gaps
+        if (i < nCloud && chars[i] !== SP) colors[i] = mixRgb(colors[i], col, RAIN_IN_CLOUD[chars[i]]);
+        else put(i, tn, col);
+      };
+      for (const d of this.farDrops) {
+        const y = Math.floor(d.v * rows), i = y * cols + Math.floor(d.u * cols);
+        if (y >= 0 && y < rows && y !== hRow && !(rocks && rock[i])) putRain(i, d.tn, shade(RAIN_RAMP, 0.15 + 0.35 * d.near));
+      }
+      for (const d of this.drops) {
+        const x = Math.floor(d.u * cols), y1 = Math.floor(d.v * rows), y0 = d.near > 0.4 ? y1 - 1 : y1;
+        for (let y = Math.max(0, y0); y <= y1 && y < rows; y++) {
+          if (y !== hRow) putRain(y * cols + x, RAIN, shade(RAIN_RAMP, d.near));
+        }
+      }
+      for (const p of this.drips) {
+        const x = Math.floor(p.u * cols), y = Math.floor(p.v * rows);
+        if (x >= 0 && x < cols && y >= 0 && y < rows && y !== hRow) put(y * cols + x, RAIN_DRIP);
       }
 
       // spray on top of everything
@@ -940,88 +1127,6 @@
     return out;
   }
 
-  // ------------------------------------------------- light backgrounds ---
-  // The palette is built for a dark background: the brighter a colour, the more it stands out
-  // (whitecaps, foam, spray, cloud highlights). On a light background that order has to turn
-  // round, or the most important marks vanish. lightInk() keeps each colour's hue but flips its
-  // perceptual lightness (OKLab L) so its contrast against a light page matches its contrast
-  // against the dark one: white foam becomes dark ink, dim overcast becomes a faint grey.
-  // Strongly coloured tones (the sun, its glints, the gulls, the sea) are pulled toward mid
-  // lightness, where there is room for their colour, so they keep reading as orange, blue...
-
-  const srgbToLin = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
-  const linToSrgb = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
-  function toOklab(c) {
-    const r = srgbToLin((c >> 16) / 255), g = srgbToLin(((c >> 8) & 255) / 255), b = srgbToLin((c & 255) / 255);
-    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
-  }
-  function oklabToLinRgb(L, a, b) {
-    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-  }
-  /** OKLab → packed sRGB, reducing chroma (keeping hue and lightness) until it fits the gamut. */
-  function fromOklab(L, a, b) {
-    let lo = 0, hi = 1, rgbLin = oklabToLinRgb(L, a, b);
-    const inGamut = (v) => v[0] >= -1e-4 && v[0] <= 1.0001 && v[1] >= -1e-4 && v[1] <= 1.0001 && v[2] >= -1e-4 && v[2] <= 1.0001;
-    if (!inGamut(rgbLin)) {
-      for (let k = 0; k < 14; k++) {
-        const mid = (lo + hi) / 2, v = oklabToLinRgb(L, a * mid, b * mid);
-        if (inGamut(v)) lo = mid; else hi = mid;
-      }
-      rgbLin = oklabToLinRgb(L, a * lo, b * lo);
-    }
-    const ch = (v) => Math.round(clamp(linToSrgb(clamp(v, 0, 1)), 0, 1) * 255);
-    return rgb(ch(rgbLin[0]), ch(rgbLin[1]), ch(rgbLin[2]));
-  }
-
-  const ROCK_CHROMA = 0.085;              // OKLab chroma the stone is given on a light page
-  const ROCK_HUE = 65 * Math.PI / 180;    // ...in one hue, an ochre brown
-  const DARK_BG_L = 0.16;                 // OKLab lightness of the dark page the palette was made for
-  const lightInkCache = new Map();
-  /**
-   * The colour to draw `c` in on a light background (OKLab lightness `bgL`, default 0.90) so it
-   * stands out as much as it does on the dark one. Results are cached.
-   */
-  function lightInk(c, bgL) {
-    bgL = bgL === undefined ? 0.90 : bgL;
-    const key = c * 128 + Math.round(bgL * 100);
-    let out = lightInkCache.get(key);
-    if (out !== undefined) return out;
-    const [L, a, b] = toOklab(c);
-    const C = Math.hypot(a, b);
-    let L2 = bgL - (L - DARK_BG_L) * 0.92;                 // same contrast, other direction
-    const w = smoothstep(0.03, 0.13, C);                    // how strongly coloured it is
-    L2 += (Math.max(L2, 0.64) - L2) * w;                    // colourful tones: lift to where colour has room
-    L2 = clamp(L2, 0.2, bgL - 0.06);                        // darkest: a soft ink, not pure black
-    let boost = 1 + 0.35 * w;                               // and keep their colour vivid
-    // the stone: warm greys (hue 35°–100°, nearly no colour) become a strong earthy brown
-    const hue = Math.atan2(b, a) * 180 / Math.PI;
-    if (C > 0.002 && C < 0.04 && hue > 35 && hue < 100) {
-      out = fromOklab(L2, ROCK_CHROMA * Math.cos(ROCK_HUE), ROCK_CHROMA * Math.sin(ROCK_HUE));
-    } else {
-      out = fromOklab(L2, a * boost, b * boost);
-    }
-    if (lightInkCache.size > 20000) lightInkCache.clear();
-    lightInkCache.set(key, out);
-    return out;
-  }
-
-  /** A frame recoloured for a light background (in place, or into `out` if given). */
-  function toLightInk(frame, out, bgL) {
-    const src = frame.colors, dst = out || src;
-    for (let i = 0; i < src.length; i++) dst[i] = lightInk(src[i], bgL);
-    return dst;
-  }
-
   const HTML_ESC = { 38: '&amp;', 60: '&lt;', 62: '&gt;' };
 
   /** HTML for a <pre>. With color=false returns escaped plain text. */
@@ -1062,7 +1167,5 @@
     toHTML,
     rgbTo256,
     seedFrom,
-    lightInk,
-    toLightInk,
   };
 });

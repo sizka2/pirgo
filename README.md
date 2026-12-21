@@ -8,26 +8,29 @@ Nothing in pirgo is a pre-made loop. A seeded random stream picks the shoreline:
 
 - **Swells** spawn just beyond the first row of sea below the horizon, at random intervals. Most are small or medium; big ones are rarer (about one in seven) and mostly arrive in *sets*, following slow noise. Each crest is a slightly wavy line that slows as it approaches. Big swells carry whitecaps from the moment they appear: in colour these use the normal wave characters drawn in white. Near the horizon only a few short, dim flecks show; as the wave comes in they grow, whiten and join up into a line along the crest. Bigger waves break further out and leave a short trail of foam. A swell is only removed once its whole crest has slid under the rocks and off the bottom of the screen.
 - **Sun** (on in the terminal and on the web): a soft disc behind the clouds, placed and coloured by the seed (each seed picks a hue from pinkish red round to yellow, unless you choose another) and dimmed when thick cloud drifts over it. Below it a glitter path of twinkling glints runs down the water, narrow at the horizon and widening toward you, strongest on wave crests; the horizon line brightens slightly beneath it.
+- **Moon** (optional, off by default): takes the sun's place in the sky; only one of the two is ever up, so turning either on turns the other off. The seed picks its phase: waxing or waning crescent, first or last quarter, waxing or waning gibbous, or full. It's drawn a little larger than the sun, in pale silver, with the part in shadow just visible (`:`). Its dots and the glitter path on the water are pale too, and weaker the less of it is lit. The sun colour and MLG don't affect it.
 - **MLG** (optional, off by default): the sun's hue, and its reflection's, turns 30° every second.
 - **Gulls** (on in the terminal and on the web): a flock of 4–8 birds following simple boid rules. Each keeps its distance from the others, and steers toward and matches the heading of the neighbours it meets, but only loosely, after a hesitation, and more or less strongly depending on its own sociability. Every so often a gull breaks away and flies its own course for 6–18 seconds before it may rejoin, so the birds form loose, shifting groups with strays rather than one tight flock. They turn back before the top of the screen, the horizon and the sides, mostly glide (`v`) with short bursts of flapping (`v`/`^`), and each keeps its own random shade of purple, from violet to magenta and never too dark.
 - **Waves** (on by default): turn them off for a calm sea. The water keeps moving, with ripples and low swells rolling in, but no swell grows big enough to whiten, break, foam or throw spray. Turned off mid-run, the surf dies down over a few seconds.
 - **Rocks** (on by default): turn them off for open sea all the way to the bottom of the screen. Swells roll on and off the bottom edge with nothing to crash against, so there is no spray and no foam wash at the shore (with waves on they still whiten and break out at sea).
 - **Spray** is thrown up wherever a crest reaches the rocks, and grows with the square of the wave's size, so small waves throw little. It's made of simple particles: most arc up and fall back, while about a fifth are stray droplets flung off at random angles, often well to the side. It leaves a line of foam at the foot of the stone. The number of particles is capped relative to the screen size.
-- **Clouds** are a dark overcast deck of drifting noise that bunches up toward the horizon. In colour, bright white is used only for cloud highlights. They show only while the **sky** toggle is on; it starts off on the web and in the terminal. With it off the sky is clear, the sun shows unclouded, and a scatter of `.` dots rings it, densest next to the disc and thinning out, tinted with the sun's colour the way the clouds near it are. They twinkle slowly and follow the sun's hue, MLG included.
+- **Rain** (off by default): drops fall from the top of the screen and land in the foreground, on the near sea and the rocks. Drops that land lower are nearer, so they fall faster and are drawn brighter. Each has about a one in three chance of throwing up a tiny splash of 2–4 droplets where it lands. Many tiny, dim drops (`.` and `,`) fall more slowly in the background and vanish into the sea further out. With the sky on, drops blend into the clouds: they tint the cloud they pass through instead of drawing over it, strongly where it is thin and barely where it is thick, and show in full only in the gaps. While it rains the sun is slightly dimmer, and its glow in the sky and its glitter on the water are about half as strong; they fade down and back over a couple of seconds. Turned off mid-run, the drops already in the air still land.
+- **Clouds** are a dark overcast deck of drifting noise that bunches up toward the horizon. They are drawn in greys, up to a light grey for the highlights, so they stay dimmer than the foam. A density setting takes them from a few wisps to a heavy overcast. They show only while the **sky** toggle is on; it starts off on the web and in the terminal. With it off the sky is clear and the sun shows unclouded. Either way a scatter of `.` dots rings the sun (with the sky on, in the gaps and through the thinnest cloud), densest next to the disc and thinning out, tinted with the sun's colour the way the clouds near it are. They twinkle slowly and follow the sun's hue, MLG included.
 
 ### How it's drawn
 
 The engine is deliberately small and cheap: about 2 ms a frame at full-window web size.
 
 - **Perspective:** each screen row below the horizon stands for a distance out to sea. A crest is drawn crisply in whichever row it falls in, so far waves become thin lines and near waves grow into wide bands. Where one row spans many metres near the horizon, a crest only partly covers it and is drawn fainter.
-- **Fixed tones, smooth colour:** the picture uses a handful of tones, each with its own glyph, for strong contrast that holds up at low resolution. In colour mode the colour within each tone follows a smooth gradient, so the sky rises from dark grey through lit cloud to white highlights instead of jumping between them. The colour still has defined cloud edges and a fine grain, so the cloud shapes read clearly. The tones are:
+- **Fixed tones, smooth colour:** the picture uses a handful of tones, each with its own glyph, for strong contrast that holds up at low resolution. In colour mode the colour within each tone follows a smooth gradient, so the sky rises from dark grey through lit cloud to light grey highlights instead of jumping between them. The colour still has defined cloud edges and a fine grain, so the cloud shapes read clearly. The tones are:
   - sky: ` . - = #`
   - sea: `` . - ~`` in saturated blue-turquoise (the horizon too), so the water separates clearly from the grey sky
   - foam: `: o @` (crests whiten first, then fleck, then foam, building up over a few seconds as a wave starts to break)
   - stone: `# %`
   - spray: `. : * @`
+  - rain: `|`, or `. ,` in the background, with `.` for its splashes
 - **The two key lines:**
-  - The **horizon** is a single unbroken line that always stays on the same row. The sky row above it is kept clear, and the distant sea below it is drawn in dim tones. Its glyph shows the sea out there: `~` where an incoming crest is standing up (following the wave's shape), `_` in a lull between swells, and `=` when level. Changes come in short runs, never as single-character spikes.
+  - The **horizon** is a single unbroken line that always stays on the same row. Clouds come right down to the row above it, and the distant sea below it is drawn in dim tones. Its glyph shows the sea out there: `~` where an incoming crest is standing up (following the wave's shape), `_` in a lull between swells, and `=` when level. Changes come in short runs, never as single-character spikes.
   - The **shoreline** is the lit top edge of every rock, drawn bright against the dark sea. The foam wash is limited to one row, so it never blurs that edge.
 
 Animation speed does not depend on the frame rate. Changing the FPS changes only how smooth the motion looks.
@@ -50,17 +53,22 @@ npm link && pirgo --seed cliffs   # install the `pirgo` command globally
 | `--color` / `--no-color` | coloured or plain text | colour on a TTY, unless `NO_COLOR` is set |
 | `--color-mode <m>` | `truecolor` or `256` | auto-detect |
 | `--sky` / `--no-sky` | overcast sky with drifting clouds, or a clear sky with sun-coloured dots around the sun | clear sky |
+| `--clouds <n>` | cloud density, 0–100; turns the sky on | `50` |
 | `--no-sun` | hide the sun and its shimmer on the water | shown |
+| `--sun-size <n>` | size of the sun and its ring of dots in percent, 50–300 | `100` |
+| `--moon` | a pale moon instead of the sun, in a phase picked by the seed | off |
 | `--sun-hue <deg>` | colour of the sun and its shimmer, as a hue from 0 to 359 | the seed's own, 350–45 (pinkish red to yellow) |
 | `--mlg` | turn the sun's hue 30° every second | off |
 | `--no-gulls` | hide the flock of gulls | shown |
 | `--no-rocks` | open sea: no rocky shore, so waves never crash | rocks |
 | `--no-waves` | calm sea: it still moves, but no white crests, foam or spray | waves |
+| `--rain` | rain falling into the foreground, with tiny splashes | off |
+| `--rain-amount <n>` | rain intensity in percent, 1–100; turns rain on | `100` |
 | `--seed <value>` | coastline and weather seed (number or text) | random |
 | `--frames <n>` | run n frames, then exit | |
 | `--no-status` | hide the status line | |
 
-Keys: `+`/`-` FPS · `]`/`[` resolution · `c` colour · `k` sky · `w` waves · `o` rocks · `s` sun · `m` MLG · `g` gulls · `space` pause · `r` new seed · `h` status line · `q` quit.
+Keys: `+`/`-` FPS · `]`/`[` resolution · `c` colour · `k` sky · `w` waves · `o` rocks · `n` rain · `s` sun · `l` moon · `m` MLG · `g` gulls · `space` pause · `r` new seed · `h` status line · `q` quit.
 
 When output goes to a pipe or file, pirgo prints a single plain frame and exits (`pirgo --cols 100 --rows 30 > shore.txt`).
 
@@ -72,10 +80,10 @@ The repository root is a static site, published with GitHub Pages at https://siz
 npm run serve      # http://localhost:8080
 ```
 
-The control panel sets resolution (×0.25–×3), frames per second (1–60), coloured or plain text, the sky (clouds), waves, rocks, the sun and its colour, MLG, gulls, and the seed. Waves, rocks, the sun and gulls start on; the sky (clouds) starts off. A new seed brings its own sun colour; moving the slider, or turning MLG on, also turns the sun on if it was off. The page uses the same keys as the terminal. Settings can go in the URL, and **copy link** builds one for you:
+The control panel sets resolution (×0.25–×3), frames per second (1–60), coloured or plain text, the sky (clouds) and its cloud density, rain and its intensity, waves, rocks, the sun and its colour and size, MLG, the moon, gulls, and the seed. Waves, rocks, the sun and gulls start on; the sky (clouds), rain and the moon start off. A new seed brings its own sun colour; moving the sun's colour or size slider, or turning MLG on, also turns the sun on if it was off. Likewise, moving the cloud density slider turns the sky on, and moving the rain intensity slider turns the rain on. The page uses the same keys as the terminal. Settings can go in the URL (`moon=1` shows the moon instead of the sun), and **copy link** builds one for you:
 
 ```
-index.html?scale=1.5&fps=30&color=0&sky=1&sun=1&sunHue=200&mlg=1&gulls=0&waves=0&rocks=0&seed=cliffs
+index.html?scale=1.5&fps=30&color=0&sky=1&clouds=70&sun=1&sunHue=200&sunSize=150&mlg=1&gulls=0&waves=0&rocks=0&rain=1&rainAmount=60&seed=cliffs
 ```
 
 On the web, resolution changes the font size, so a higher resolution fits more, smaller characters into the window.
@@ -88,8 +96,6 @@ Put the page in an iframe:
 <iframe src="https://sizka2.github.io/pirgo/?fps=24" title="Animated ASCII seascape" style="width:100%;height:420px;border:0"></iframe>
 ```
 
-It starts with the dark background; add `bg=light` to the URL for the light one.
-
 ### Embedding the engine elsewhere
 
 `src/pirgo.js` is a UMD module: `require('./src/pirgo.js')` in Node, or `window.Pirgo` after a `<script>` tag.
@@ -97,12 +103,17 @@ It starts with the dark background; add `bg=light` to the URL for the light one.
 ```js
 const scene = Pirgo.createScene({ seed: 'cliffs', cols: 120, rows: 40, sun: true });  // sun is optional
 scene.setSun(false);               // toggle it at any time
+scene.setMoon(true);               // the moon instead (option: moon); scene.moonPhase names its phase
 scene.setSunHue(200);              // recolour the sun and its shimmer (hue in degrees; option: sunHue)
 scene.setSunHue();                 // back to the seed's own hue (scene.defaultSunHue, 350°–45°)
+scene.setSunSize(2);               // size of the sun and its ring of dots, 0.5–3 (option: sunSize, default 1)
 scene.setMlg(true);                // spin the hue 30° a second (option: mlg)
 scene.setGulls(true);              // likewise for the gulls (option: gulls)
-scene.setSky(false);               // clear the clouds; dots ring the sun instead (option: sky; the engine defaults to true, the web page and terminal start with it off)
+scene.setSky(false);               // clear the clouds; just the sun and its dots (option: sky; the engine defaults to true, the web page and terminal start with it off)
+scene.setClouds(0.8);              // cloud density, 0–1 (option: clouds, default 0.5)
 scene.setRocks(false);             // open sea, nothing to crash on (option: rocks, default true)
+scene.setRain(true);               // rain (option: rain, default false)
+scene.setRainAmount(0.6);          // how hard it rains, 0.01–1 (option: rainAmount, default 1)
 scene.setWaves(false);             // a calm sea: no white crests, foam or spray (option: waves, default true)
 scene.step(1 / 30);                 // advance by real seconds
 const frame = scene.render();       // { cols, rows, chars: Uint8Array, colors: Uint32Array (0xRRGGBB) }

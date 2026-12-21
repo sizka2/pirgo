@@ -5,15 +5,14 @@
   const BASE_FONT_PX = 14;   // font size at resolution ×1
   const LINE_HEIGHT = 1.18;  // line height relative to font size
   const FONT = 'ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
-  const THEMES = {                                       // page colour, and the ink for plain text
-    dark: { bg: '#070b12', plain: '#b9c7d6' },
-    light: { bg: '#dcdfe3', plain: '#2a3440' },          // light grey; the frame is recoloured to suit
-  };
+  const PAGE_BG = '#070b12', PLAIN_INK = '#b9c7d6';     // page colour, and the ink for plain text
 
   const $ = (id) => document.getElementById(id);
   const screen = $('screen'), ctx = screen.getContext('2d'), panel = $('panel'), showBtn = $('show');
   const scaleIn = $('scale'), fpsIn = $('fps'), colorIn = $('color'), sunIn = $('sun'), skyIn = $('sky'), gullsIn = $('gulls'), seedIn = $('seed');
-  const rocksIn = $('rocks'), wavesIn = $('waves'), lightIn = $('light'), sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg');
+  const rocksIn = $('rocks'), wavesIn = $('waves'), sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg'), rainIn = $('rain'), cloudsIn = $('clouds'), cloudsOut = $('cloudsOut');
+  const sunSizeIn = $('sunSize'), sunSizeOut = $('sunSizeOut');
+  const moonIn = $('moon'), rainAmountIn = $('rainAmount'), rainAmountOut = $('rainAmountOut');
   const scaleOut = $('scaleOut'), fpsOut = $('fpsOut'), pauseBtn = $('pause');
 
   // ---- settings: defaults, overridable from the URL (?scale=1.5&fps=30&color=0&seed=abc)
@@ -27,17 +26,23 @@
     fps: Math.round(num('fps', 24, 1, 60)),
     color: params.get('color') !== '0' && params.get('color') !== 'false',
     sky: params.get('sky') === '1' || params.get('sky') === 'true',         // clouds: off unless the URL turns them on
+    clouds: Math.round(num('clouds', 50, 0, 100)),                           // cloud density, in percent
     sun: params.get('sun') !== '0' && params.get('sun') !== 'false',        // on unless the URL turns it off
     sunHue: params.has('sunHue') ? Math.round(num('sunHue', 0, 0, 359)) : null,   // null: the seed's own hue
+    sunSize: Math.round(num('sunSize', 100, 50, 300)),                       // in percent
     mlg: params.get('mlg') === '1' || params.get('mlg') === 'true',
     gulls: params.get('gulls') !== '0' && params.get('gulls') !== 'false',
     waves: params.get('waves') !== '0' && params.get('waves') !== 'false',   // on unless the URL turns them off
     rocks: params.get('rocks') !== '0' && params.get('rocks') !== 'false',
+    rain: params.get('rain') === '1' || params.get('rain') === 'true',       // off unless the URL turns it on
+    rainAmount: Math.round(num('rainAmount', 100, 1, 100)),                 // rain intensity, in percent
     // respect reduced-motion: start on a still frame, the play button starts it
     paused: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
     seed: params.get('seed') || '',
-    light: params.get('bg') === 'light',           // dark unless the URL asks for light
   };
+
+  state.moon = params.get('moon') === '1' || params.get('moon') === 'true';
+  if (state.moon) state.sun = false;                     // only one of them is up at a time
 
   let scene = null;
   let cols = 0, rows = 0, lineH = 0, cw = 0, fontPx = 0, ox = 0, oy = 0;
@@ -127,7 +132,6 @@
   // ---- end glyph renderer
 
   const renderer = createGlyphRenderer(screen, FONT);
-  let inked = new Uint32Array(0);                       // the frame's colours, recoloured for a light page
 
   // ---- layout: resolution works by changing the font size, so more characters fit the window.
   function layout() {
@@ -152,7 +156,7 @@
 
   // a new seed brings its own sun colour, unless a hue was given (from the URL, at start)
   function newScene(seed, sunHue) {
-    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, sun: state.sun, sunHue: sunHue, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks });
+    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, clouds: state.clouds / 100, sun: state.sun, moon: state.moon, sunHue: sunHue, sunSize: state.sunSize / 100, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: state.rainAmount / 100 });
     sunHueIn.value = Math.round(scene.sunHue) % 360;
     updateLabels();
     state.seed = seed === '' ? String(scene.seed) : seed;
@@ -167,13 +171,8 @@
   };
 
   function draw() {
-    const frame = scene.render(), theme = THEMES[state.light ? 'light' : 'dark'];
-    let colors = frame.colors;
-    if (state.light && state.color) {
-      if (inked.length !== colors.length) inked = new Uint32Array(colors.length);
-      colors = Pirgo.toLightInk(frame, inked);
-    }
-    renderer.draw(frame.chars, colors, state.color ? null : theme.plain, theme.bg);
+    const frame = scene.render();
+    renderer.draw(frame.chars, frame.colors, state.color ? null : PLAIN_INK, PAGE_BG);
   }
 
   function frame(now) {
@@ -195,6 +194,9 @@
   function updateLabels() {
     scaleOut.textContent = '×' + state.scale.toFixed(2) + ' · ' + cols + '×' + rows;
     fpsOut.textContent = state.fps;
+    sunSizeOut.textContent = state.sunSize + '%';
+    cloudsOut.textContent = state.clouds + '%';
+    rainAmountOut.textContent = state.rainAmount + '%';
     if (scene) {
       sunHueOut.textContent = (Math.round(scene.sunHue) % 360) + '°';
       sunHueIn.style.setProperty('--thumb', cssColor(scene.sunCol));
@@ -222,13 +224,6 @@
     draw();
   }
 
-  function setLight(on) {
-    state.light = on;
-    lightIn.checked = on;
-    document.documentElement.classList.toggle('light', on);
-    draw();
-  }
-
   function setSky(on) {
     state.sky = on;
     skyIn.checked = on;
@@ -236,10 +231,32 @@
     draw();
   }
 
+  function setClouds(v) {
+    state.clouds = v;
+    scene.setClouds(v / 100);
+    updateLabels();
+    if (!state.sky) setSky(true);                      // the density of hidden clouds would change nothing
+    else draw();
+  }
+
+  // the sun and the moon: showing either one hides the other
   function setSun(on) {
     state.sun = on;
-    sunIn.checked = on;
+    if (on) state.moon = false;
     scene.setSun(on);
+    showSunMoon();
+  }
+
+  function setMoon(on) {
+    state.moon = on;
+    if (on) state.sun = false;
+    scene.setMoon(on);
+    showSunMoon();
+  }
+
+  function showSunMoon() {
+    sunIn.checked = state.sun;
+    moonIn.checked = state.moon;
     draw();
   }
 
@@ -248,6 +265,14 @@
     sunHueIn.value = scene.sunHue;
     updateLabels();
     if (!state.sun) setSun(true);                      // picking a colour for a hidden sun would do nothing
+    else draw();
+  }
+
+  function setSunSize(v) {
+    state.sunSize = v;
+    scene.setSunSize(v / 100);
+    updateLabels();
+    if (!state.sun) setSun(true);                      // as with the colour
     else draw();
   }
 
@@ -271,6 +296,19 @@
     scene.setWaves(on);
   }
 
+  function setRain(on) {
+    state.rain = on;
+    rainIn.checked = on;
+    scene.setRain(on);
+  }
+
+  function setRainAmount(v) {
+    state.rainAmount = v;
+    scene.setRainAmount(v / 100);
+    updateLabels();
+    if (!state.rain) setRain(true);                    // as with the clouds: show what is being set
+  }
+
   function setGulls(on) {
     state.gulls = on;
     gullsIn.checked = on;
@@ -291,8 +329,7 @@
   }
 
   function shareUrl() {
-    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, sun: state.sun ? 1 : 0, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
-    if (state.light) p.set('bg', 'light');
+    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, clouds: state.clouds, sun: state.sun ? 1 : 0, moon: state.moon ? 1 : 0, sunSize: state.sunSize, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, rain: state.rain ? 1 : 0, rainAmount: state.rainAmount, mlg: state.mlg ? 1 : 0, seed: state.seed });
     const hue = Math.round(scene.sunHue) % 360;
     if (hue !== scene.defaultSunHue) p.set('sunHue', hue);   // only when it differs from the seed's own
     return location.href.split(/[?#]/)[0] + '?' + p.toString();
@@ -301,14 +338,18 @@
   scaleIn.addEventListener('input', () => setScale(parseFloat(scaleIn.value)));
   fpsIn.addEventListener('input', () => setFps(parseFloat(fpsIn.value)));
   colorIn.addEventListener('change', () => setColor(colorIn.checked));
-  lightIn.addEventListener('change', () => setLight(lightIn.checked));
   skyIn.addEventListener('change', () => setSky(skyIn.checked));
+  cloudsIn.addEventListener('input', () => setClouds(parseFloat(cloudsIn.value)));
   sunIn.addEventListener('change', () => setSun(sunIn.checked));
+  moonIn.addEventListener('change', () => setMoon(moonIn.checked));
   sunHueIn.addEventListener('input', () => setSunHue(parseFloat(sunHueIn.value)));
+  sunSizeIn.addEventListener('input', () => setSunSize(parseFloat(sunSizeIn.value)));
   mlgIn.addEventListener('change', () => setMlg(mlgIn.checked));
   gullsIn.addEventListener('change', () => setGulls(gullsIn.checked));
   wavesIn.addEventListener('change', () => setWaves(wavesIn.checked));
   rocksIn.addEventListener('change', () => setRocks(rocksIn.checked));
+  rainIn.addEventListener('change', () => setRain(rainIn.checked));
+  rainAmountIn.addEventListener('input', () => setRainAmount(parseFloat(rainAmountIn.value)));
   seedIn.addEventListener('change', () => { newScene(seedIn.value.trim()); draw(); });
   $('reseed').addEventListener('click', () => { newScene(''); draw(); });
   pauseBtn.addEventListener('click', togglePause);
@@ -333,11 +374,12 @@
       case '[': setScale(state.scale - 0.1); break;
       case 'c': case 'C': setColor(!state.color); break;
       case 'k': case 'K': setSky(!state.sky); break;
-      case 'l': case 'L': setLight(!state.light); break;
       case 's': case 'S': setSun(!state.sun); break;
+      case 'l': case 'L': setMoon(!state.moon); break;
       case 'g': case 'G': setGulls(!state.gulls); break;
       case 'w': case 'W': setWaves(!state.waves); break;
       case 'o': case 'O': setRocks(!state.rocks); break;
+      case 'n': case 'N': setRain(!state.rain); break;
       case 'm': case 'M': setMlg(!state.mlg); break;
       case ' ': if (e.target.tagName === 'BUTTON') return; togglePause(); break;
       case 'r': case 'R': newScene(''); draw(); break;
@@ -357,14 +399,17 @@
   scaleIn.value = state.scale;
   fpsIn.value = state.fps;
   colorIn.checked = state.color;
-  lightIn.checked = state.light;
-  document.documentElement.classList.toggle('light', state.light);
   skyIn.checked = state.sky;
+  cloudsIn.value = state.clouds;
   sunIn.checked = state.sun;
+  moonIn.checked = state.moon;
+  sunSizeIn.value = state.sunSize;
   mlgIn.checked = state.mlg;
   gullsIn.checked = state.gulls;
   wavesIn.checked = state.waves;
   rocksIn.checked = state.rocks;
+  rainIn.checked = state.rain;
+  rainAmountIn.value = state.rainAmount;
   layout();
   newScene(state.seed, state.sunHue);
   updateLabels();
