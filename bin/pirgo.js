@@ -35,6 +35,8 @@ Options
       --no-rocks        open sea, no rocky shore: nothing for waves to crash on (default: rocks)
       --rain            rain, splashing where it lands in the foreground   (default: no rain)
       --rain-amount <n> rain intensity in percent, 1–100; turns rain on    (default 100)
+      --auto            automate the environment: clouds, rain, waves and gulls
+                        change by themselves over time                (default: off)
       --seed <value>    seed for the coastline and weather (number or text)
       --frames <n>      render n frames then exit
       --no-status       hide the status line
@@ -47,7 +49,7 @@ Keys while running
   s         toggle sun             g        toggle gulls
   k         toggle sky (clouds)    w        toggle waves
   o         toggle rocks           n        toggle rain
-  m         toggle MLG
+  m         toggle MLG             a        toggle automatic environment
   t         toggle real-time sun
   q         quit
 `;
@@ -55,7 +57,7 @@ Keys while running
 // ------------------------------------------------------------------ args --
 
 function parseArgs(argv) {
-  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: false, clouds: 0.5, sun: true, sunHue: null, sunSize: 1, realSun: false, time: null, lat: null, mlg: false, gulls: false, waves: true, rocks: true, rain: false, rainAmount: 1 };
+  const o = { scale: 1, fps: 20, color: null, colorMode: null, seed: null, cols: null, rows: null, frames: null, status: true, sky: false, clouds: 0.5, sun: true, sunHue: null, sunSize: 1, realSun: false, time: null, lat: null, mlg: false, gulls: false, waves: true, rocks: true, rain: false, rainAmount: 1, auto: false };
   const need = (i, name) => {
     if (i + 1 >= argv.length) fail(`missing value for ${name}`);
     return argv[i + 1];
@@ -110,6 +112,8 @@ function parseArgs(argv) {
       case '--rain-amount': o.rainAmount = clamp(num(need(i, a), a), 1, 100) / 100; o.rain = true; i++; break;
       case '--rain': o.rain = true; break;
       case '--no-rain': o.rain = false; break;
+      case '--auto': o.auto = true; break;
+      case '--no-auto': o.auto = false; break;
       case '-h': case '--help': process.stdout.write(HELP); process.exit(0); break;
       default: fail(`unknown option ${a}`);
     }
@@ -154,6 +158,7 @@ const state = {
   waves: opts.waves,
   rocks: opts.rocks,
   rain: opts.rain,
+  auto: opts.auto,
 };
 
 function gridSize() {
@@ -165,7 +170,13 @@ function gridSize() {
 }
 
 let size = gridSize();
-let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount });
+let scene = Pirgo.createScene({ seed: opts.seed, cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount, auto: state.auto });
+followScene();
+
+/** Keep the settings in step with what the automated environment has changed. */
+function followScene() {
+  for (const k of ['sky', 'rain', 'waves', 'gulls']) state[k] = scene[k];
+}
 
 function frameLines() {
   const frame = scene.render();
@@ -194,7 +205,7 @@ let measured = state.fps;
 function statusLine() {
   if (flash && Date.now() < flashUntil) return flash;
   const res = opts.cols || opts.rows ? `${size.cols}x${size.rows}` : `${Math.round(state.scale * 100)}% ${size.cols}x${size.rows}`;
-  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   real-time ${state.realSun ? 'on' : 'off'} [t]   gulls ${state.gulls ? 'on' : 'off'} [g]   waves ${state.waves ? 'on' : 'off'} [w]   rocks ${state.rocks ? 'on' : 'off'} [o]   rain ${state.rain ? 'on' : 'off'} [n]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
+  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   real-time ${state.realSun ? 'on' : 'off'} [t]   gulls ${state.gulls ? 'on' : 'off'} [g]   waves ${state.waves ? 'on' : 'off'} [w]   rocks ${state.rocks ? 'on' : 'off'} [o]   rain ${state.rain ? 'on' : 'off'} [n]   auto ${state.auto ? 'on' : 'off'} [a]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
     `   ${state.paused ? 'paused' : 'pause'} [space]   seed ${scene.seed} [r]   hide [h]   quit [q]`;
 }
 
@@ -225,7 +236,7 @@ function loop() {
   const dt = Number(start - last) / 1e9;
   last = start;
   if (dt > 0) measured = measured * 0.9 + (1 / dt) * 0.1;
-  if (!state.paused) scene.step(dt);
+  if (!state.paused) { scene.step(dt); followScene(); }
   draw();
   if (framesLeft != null && --framesLeft <= 0) return quit();
   const spent = Number(process.hrtime.bigint() - start) / 1e6;
@@ -251,6 +262,7 @@ function onKey(key) {
     case 'w': case 'W': state.waves = !state.waves; scene.setWaves(state.waves); say(`waves ${state.waves ? 'on' : 'off'}`); break;
     case 'o': case 'O': state.rocks = !state.rocks; scene.setRocks(state.rocks); say(`rocks ${state.rocks ? 'on' : 'off'}`); break;
     case 'n': case 'N': state.rain = !state.rain; scene.setRain(state.rain); say(`rain ${state.rain ? 'on' : 'off'}`); break;
+    case 'a': case 'A': state.auto = !state.auto; scene.setAuto(state.auto); followScene(); say(`automatic environment ${state.auto ? 'on' : 'off'}`); break;
     case 'k': case 'K': state.sky = !state.sky; scene.setSky(state.sky); say(`sky ${state.sky ? 'on' : 'off'}`); break;
     case 's': case 'S': state.sun = !state.sun; scene.setSun(state.sun); say(`sun ${state.sun ? 'on' : 'off'}`); break;
     case 't': case 'T':
@@ -260,7 +272,7 @@ function onKey(key) {
       if (state.realSun) { state.sun = true; scene.setSun(true); }
       say(`real-time sun ${state.realSun ? 'on' : 'off'}`);
       break;
-    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, clouds: opts.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: opts.rainAmount }); needClear = true; say(`seed ${scene.seed}`); break;
+    case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, clouds: scene.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: scene.rainAmount, auto: state.auto }); followScene(); needClear = true; say(`seed ${scene.seed}`); break;
     case 'h': case 'H': state.status = !state.status; relayout(); break;
     default: return;
   }

@@ -13,7 +13,7 @@
   const rocksIn = $('rocks'), wavesIn = $('waves'), sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg'), rainIn = $('rain'), cloudsIn = $('clouds'), cloudsOut = $('cloudsOut');
   const sunSizeIn = $('sunSize'), sunSizeOut = $('sunSizeOut');
   const realSunIn = $('realSun'), sunTimesOut = $('sunTimes'), timeIn = $('time'), timeOut = $('timeOut');
-  const rainAmountIn = $('rainAmount'), rainAmountOut = $('rainAmountOut');
+  const rainAmountIn = $('rainAmount'), rainAmountOut = $('rainAmountOut'), autoIn = $('auto');
   const scaleOut = $('scaleOut'), fpsOut = $('fpsOut'), pauseBtn = $('pause');
 
   // ---- settings: defaults, overridable from the URL (?scale=1.5&fps=30&color=0&seed=abc)
@@ -41,6 +41,7 @@
     rocks: params.get('rocks') !== '0' && params.get('rocks') !== 'false',
     rain: params.get('rain') === '1' || params.get('rain') === 'true',       // off unless the URL turns it on
     rainAmount: Math.round(num('rainAmount', 100, 1, 100)),                 // rain intensity, in percent
+    auto: params.get('auto') === '1' || params.get('auto') === 'true',       // off unless the URL turns it on
     // respect reduced-motion: start on a still frame, the play button starts it
     paused: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
     seed: params.get('seed') || '',
@@ -168,7 +169,8 @@
 
   // a new seed brings its own sun colour, unless a hue was given (from the URL, at start)
   function newScene(seed, sunHue) {
-    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, clouds: state.clouds / 100, sun: state.sun, sunHue: sunHue, sunSize: state.sunSize / 100, realSun: state.realSun, timeOfDay: state.time == null ? null : state.time / 60, latitude: state.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: state.rainAmount / 100 });
+    scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, clouds: state.clouds / 100, sun: state.sun, sunHue: sunHue, sunSize: state.sunSize / 100, realSun: state.realSun, timeOfDay: state.time == null ? null : state.time / 60, latitude: state.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: state.rainAmount / 100, auto: state.auto });
+    followScene();
     sunHueIn.value = Math.round(scene.sunHue) % 360;
     updateLabels();
     state.seed = seed === '' ? String(scene.seed) : seed;
@@ -198,6 +200,7 @@
     if (dt > 0) measured = measured * 0.9 + (1 / dt) * 0.1;
     if (state.paused) return;
     scene.step(dt);
+    followScene();
     if (state.mlg) { sunHueIn.value = Math.round(scene.sunHue) % 360; updateLabels(); }
     draw();
   }
@@ -214,6 +217,33 @@
       sunHueIn.style.setProperty('--thumb', cssColor(scene.sunCol));
     }
     pauseBtn.textContent = state.paused ? 'play' : 'pause';
+  }
+
+  /** Show the settings as the automated environment has changed them. */
+  function followScene() {
+    let changed = false;
+    const follow = (key, value, input) => {
+      if (state[key] === value) return;
+      state[key] = value;
+      if (input.type === 'checkbox') input.checked = value;
+      else input.value = value;
+      changed = true;
+    };
+    follow('sky', scene.sky, skyIn);
+    follow('clouds', Math.round(scene.clouds * 100), cloudsIn);
+    follow('rain', scene.rain, rainIn);
+    follow('rainAmount', Math.round(scene.rainAmount * 100), rainAmountIn);
+    follow('waves', scene.waves, wavesIn);
+    follow('gulls', scene.gulls, gullsIn);
+    if (changed) updateLabels();
+  }
+
+  function setAuto(on) {
+    state.auto = on;
+    autoIn.checked = on;
+    scene.setAuto(on);
+    followScene();
+    draw();
   }
 
   function setScale(v) {
@@ -365,7 +395,7 @@
   }
 
   function shareUrl() {
-    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, clouds: state.clouds, sun: state.sun ? 1 : 0, sunSize: state.sunSize, realSun: state.realSun ? 1 : 0, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, rain: state.rain ? 1 : 0, rainAmount: state.rainAmount, mlg: state.mlg ? 1 : 0, seed: state.seed });
+    const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, clouds: state.clouds, sun: state.sun ? 1 : 0, sunSize: state.sunSize, realSun: state.realSun ? 1 : 0, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, rain: state.rain ? 1 : 0, rainAmount: state.rainAmount, auto: state.auto ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
     if (state.time != null) p.set('time', String(Math.floor(state.time / 60) * 100 + state.time % 60).padStart(4, '0'));
     if (state.lat != null) p.set('lat', state.lat);
     const hue = Math.round(scene.sunHue) % 360;
@@ -385,6 +415,7 @@
   timeIn.addEventListener('input', () => setTime(parseFloat(timeIn.value)));
   mlgIn.addEventListener('change', () => setMlg(mlgIn.checked));
   gullsIn.addEventListener('change', () => setGulls(gullsIn.checked));
+  autoIn.addEventListener('change', () => setAuto(autoIn.checked));
   wavesIn.addEventListener('change', () => setWaves(wavesIn.checked));
   rocksIn.addEventListener('change', () => setRocks(rocksIn.checked));
   rainIn.addEventListener('change', () => setRain(rainIn.checked));
@@ -412,6 +443,7 @@
       case ']': setScale(state.scale + 0.1); break;
       case '[': setScale(state.scale - 0.1); break;
       case 'c': case 'C': setColor(!state.color); break;
+      case 'a': case 'A': setAuto(!state.auto); break;
       case 'k': case 'K': setSky(!state.sky); break;
       case 's': case 'S': setSun(!state.sun); break;
       case 't': case 'T': setRealSun(!state.realSun); break;
@@ -447,6 +479,7 @@
   gullsIn.checked = state.gulls;
   wavesIn.checked = state.waves;
   rocksIn.checked = state.rocks;
+  autoIn.checked = state.auto;
   rainIn.checked = state.rain;
   rainAmountIn.value = state.rainAmount;
   layout();

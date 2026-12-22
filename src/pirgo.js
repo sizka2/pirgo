@@ -335,6 +335,9 @@
   const RAIN_SUN_DIM = 0.25;                           // how much rain dims the sun's disc...
   const RAIN_GLOW_DIM = 0.5;                           // ...and its light on the sky and the water
   const RAIN_SPLASH = 0.35;                            // the chance that a drop splashes where it lands
+  const RAIN_START = 0.3, RAIN_STOP = 0.25;            // automatic rain starts above one cloud density, and ends below the other
+  const RAIN_LOW = 0.01;                               // the intensity it fades in from and out to
+  const GULL_SPEED = 0.075;                            // a gull's top speed, in screen widths per second
   const RAIN_FROM = 0.68;                              // drops land from here (share of the screen height) down
 
   // --------------------------------------------------------------- scene ---
@@ -369,10 +372,13 @@
      * @param {boolean} [opts.rain=false]   rain falling from the top of the screen into the foreground,
      *                                      where some of the drops throw up a tiny splash
      * @param {number}  [opts.rainAmount=1] how hard it rains, from 0.01 to 1 (full rain)
+     * @param {boolean} [opts.auto=false]   change the clouds, rain, waves and gulls at random over time (see setAuto)
      */
     constructor(opts) {
       opts = opts || {};
       this.seed = seedFrom(opts.seed);
+      this.auto = false;
+      this.weather = { rng: mulberry32(this.seed ^ 0x3ea7), rainFade: 0 };   // own stream: see setAuto
       this.sun = !!opts.sun;
       // where the sun sits: its own random stream, so turning it on changes nothing else
       const sr = mulberry32(this.seed ^ 0x5e11);
@@ -388,6 +394,7 @@
       if (opts.timeOfDay != null) this.setTimeOfDay(opts.timeOfDay);
       this.mlg = !!opts.mlg;
       this.gulls = !!opts.gulls;
+      this.flockLeaving = false;                          // the gulls are on their way off the screen
       this.sky = opts.sky == null ? true : !!opts.sky;
       this.setClouds(opts.clouds);
       this.waves = opts.waves == null ? true : !!opts.waves;
@@ -415,6 +422,7 @@
       for (let z = 15; z < this.spawnZ; z += 25 + this.rng() * 35) this._spawnSwell(z);
       const warm = opts.warmup == null ? 3 : opts.warmup;
       for (let i = 0, n = Math.round(warm * 30); i < n; i++) this._tick(1 / 30);
+      if (opts.auto) this.setAuto(true);
     }
 
     // ------------------------------------------------------------ shore ---
@@ -573,6 +581,7 @@
     step(dt) {
       if (!(dt > 0)) return;
       dt = Math.min(dt, 2);
+      this._changeWeather(dt);
       const n = Math.ceil(dt / (1 / 30));
       for (let i = 0; i < n; i++) this._tick(dt / n);
       if (this.mlg) this._hue(this.sunHue + MLG_SPIN * dt);   // the sky catches up at its next redraw, within 0.1 s
@@ -581,7 +590,7 @@
     _tick(dt) {
       const cols = this.cols;
       this.t += dt;
-      if (this.gulls) this._flyFlock(dt);
+      if (this.gulls || this.flockLeaving) this._flyFlock(dt);
       this._fallRain(dt);
 
       this.nextSwell -= dt;
@@ -677,7 +686,8 @@
 
     _fallRain(dt) {
       const r = this.rrng, { drops, drips } = this;
-      const gloom = this.rain ? 1 : 0;
+      // automatic rain dims the sun gradually as it builds up
+      const gloom = !this.rain ? 0 : this.auto || this.weather.rainFade ? Math.min(1, this.rainAmount * 2) : 1;
       this.gloom += (gloom - this.gloom) * Math.min(1, dt * 1.5);
       if (Math.abs(gloom - this.gloom) < 0.001) this.gloom = gloom;
       if (this.rain) {
@@ -756,9 +766,9 @@
       // all steering is done in screen-width units: x 0..1, and height y·aspect
       const birds = this.flock, s = this.seed, t = this.t;
       const aspect = Math.max(0.15, (this.hRow * 2) / Math.max(1, this.cols));   // sky height in screen widths
-      const R = 0.11, SEP = 0.06, MAXV = 0.075, MINV = 0.03;
+      const R = 0.11, SEP = 0.06, MAXV = GULL_SPEED, MINV = 0.03;
       const r = this.grng;
-      const top = 0.12 * aspect, bottom = 0.7 * aspect;
+      const top = 0.12 * aspect, bottom = 0.7 * aspect, leaving = this.flockLeaving;
       for (let i = 0; i < birds.length; i++) {
         const b = birds[i], by = b.y * aspect;
         let cx = 0, cy = 0, ax = 0, ay = 0, sx = 0, sy = 0, n = 0;
@@ -796,11 +806,15 @@
         fx += (noise1(s + 120 + i, t * 0.12) - 0.5) * 0.06;
         fy += (noise1(s + 140 + i, t * 0.12) - 0.5) * 0.03;
         fy -= b.vy * 0.6;                                   // gulls prefer level flight
+        if (leaving) {                                      // straight for the side, whatever the others do
+          fx = sx * 12 + (b.exit * MAXV - b.vx) * 1.2;
+          fy = sy * 12 - b.vy * 0.6;
+        }
         // soft walls: turn back before the top of the screen, the horizon and the sides
         if (by < top) fy += (top - by) * 4;
         if (by > bottom) fy -= (by - bottom) * 4;
-        if (b.x < 0.06) fx += (0.06 - b.x) * 1.5;
-        if (b.x > 0.94) fx -= (b.x - 0.94) * 1.5;
+        if (!leaving && b.x < 0.06) fx += (0.06 - b.x) * 1.5;
+        if (!leaving && b.x > 0.94) fx -= (b.x - 0.94) * 1.5;
         if (b.solo > 0 && ((b.x < 0.04 && Math.cos(b.heading) < 0) || (b.x > 0.96 && Math.cos(b.heading) > 0))) b.heading = Math.PI - b.heading;
         if (b.solo > 0 && ((by < top && Math.sin(b.heading) < 0) || (by > bottom && Math.sin(b.heading) > 0))) b.heading = -b.heading;
         b.vx += fx * dt;
@@ -814,6 +828,156 @@
         else { b.rest -= dt * (b.vy < 0 ? 2 : 1); if (b.rest <= 0) b.flap = 0.6 + this.grng() * 1.2; }
       }
       for (const b of birds) { b.x += b.vx * dt; b.y += (b.vy / aspect) * dt; }
+      if (leaving && birds.every((b) => b.x < 0 || b.x >= 1)) {   // the last one is out of sight
+        this.flockLeaving = false;
+        this.gulls = false;
+        this.weather.gulls = this._minutes(3, 10);
+      }
+    }
+
+    /** Send the gulls off the screen, each by its nearest side. */
+    _sendFlockOff() {
+      this.flockLeaving = true;
+      for (const b of this.flock) b.exit = b.x < 0.5 ? -1 : 1;
+    }
+
+    /** Bring the gulls in from beyond the sides of the screen, or call them back if they are still leaving. */
+    _bringFlockIn() {
+      if (!this.gulls && !this.flockLeaving) {
+        const r = this.grng;
+        for (const b of this.flock) {
+          const side = r() < 0.5 ? -1 : 1, out = 0.02 + r() * 0.25;
+          b.x = side < 0 ? -out : 1 + out;
+          b.y = 0.2 + r() * 0.4;
+          b.vx = -side * (0.045 + r() * 0.03);
+          b.vy = (r() - 0.5) * 0.005;
+          b.solo = b.follow = 0;
+        }
+      }
+      this.gulls = true;
+      this.flockLeaving = false;
+    }
+
+    // ---------------------------------------------------------- weather ---
+    // The automated environment: the clouds, rain, waves and gulls change by themselves over minutes.
+    // Each has its own timer, in seconds. The setters call _hold, so a setting changed by hand stays
+    // for a while before the weather moves on from it.
+
+    /** A random number of minutes between two limits, in seconds. */
+    _minutes(from, to) { return 60 * (from + (to - from) * this.weather.rng()); }
+
+    /**
+     * Automate the environment (on): cloud density holds, climbs and falls at random, averaging about 0.35;
+     * rain fades in and out while it is cloudy, harder under thicker cloud; the waves have calm spells in fair
+     * weather; and the gulls come and go. Off leaves everything as it is.
+     */
+    setAuto(on) {
+      on = !!on;
+      if (on === this.auto) return;
+      this.auto = on;
+      if (!on) return;
+      const w = this.weather;
+      if (!this.sky) { this.sky = true; this.clouds = 0; }   // from a clear sky
+      w.clouds = this._minutes(0.5, 2);                   // until the density next starts to change
+      w.target = null;                                    // the density it is changing to, or null while it holds
+      w.rainKeep = w.wavesKeep = w.gullsKeep = 0;         // how long to leave a setting changed by hand alone
+      w.waves = this._minutes(8, 20);                     // until the waves next switch
+      w.gulls = this._minutes(1, 6);                      // until the gulls next come or go
+      this._planRain(0);
+      if (this.rain) w.rain = this._minutes(3, 10);
+      this.skyT = NaN;                                    // redraw the sky now
+    }
+
+    /** A dry spell of at least this many seconds. After it rain comes sooner the cloudier it is. */
+    _planRain(dry) {
+      const w = this.weather;
+      w.dry = dry;
+      w.chance = -Math.log(1 - w.rng());                  // rain starts once the risk adds up to this
+      w.rain = 0;                                         // how much longer it rains
+      w.share = 0.3 + 0.7 * w.rng();                      // its intensity, as a share of the most these clouds allow
+      w.shareFor = this._minutes(1, 3);
+    }
+
+    /** Leave a setting that was just changed by hand as it is for a while. */
+    _hold(what) {
+      if (!this.auto) return;
+      const w = this.weather;
+      if (what === 'clouds') { w.clouds = this._minutes(1.5, 8); w.target = null; }
+      else if (what === 'rain') {
+        if (!this.rain) this._planRain(this._minutes(2, 6));
+        else { w.rainKeep = this._minutes(1.5, 4); w.rain = w.rainKeep + this._minutes(1, 6); }
+      } else if (what === 'waves') { w.wavesKeep = this._minutes(2, 5); w.waves = this.waves ? this._minutes(8, 20) : w.wavesKeep; }
+      else if (what === 'gulls') { w.gullsKeep = this._minutes(2, 5); w.gulls = this._minutes(4, 10); }
+    }
+
+    _changeWeather(dt) {
+      const w = this.weather;
+      if (w.rainFade) {                                   // rain that is ending does so even if this is turned off
+        // faster if the clouds are thinning too quickly for it
+        const over = this.auto && this.rainAmount > Math.pow(this.sky ? this.clouds : 0, 1.5);
+        this.rainAmount = Math.max(RAIN_LOW, this.rainAmount - (over ? Math.max(w.rainFade, 0.5 / 60) : w.rainFade) * dt);
+        if (this.rainAmount === RAIN_LOW) {
+          this.rain = false;
+          w.rainFade = 0;
+          this.rainAmount = w.chosen;                     // for the next time rain is turned on by hand
+          if (this.auto) this._planRain(this._minutes(2, 6));
+        }
+      }
+      if (!this.auto) return;
+      const r = w.rng;
+
+      if (w.target == null) {
+        w.clouds -= dt;
+        if (w.clouds <= 0) {
+          if (!this.sky) { this.sky = true; this.clouds = 0; }
+          // the skew makes the average 0.35 over time (measured, as near targets are skipped): clear skies are common, a heavy overcast is rarer
+          do w.target = Math.pow(r(), 2.7); while (Math.abs(w.target - this.clouds) < 0.1);
+          w.rate = (0.05 + 0.15 * r()) / 60;
+        }
+      } else {
+        const d = w.target - this.clouds, most = w.rate * dt;
+        if (Math.abs(d) > most) this.clouds += Math.sign(d) * most;
+        else { this.clouds = w.target; w.target = null; w.clouds = this._minutes(1.5, 8); }
+      }
+      const density = this.sky ? this.clouds : 0;
+
+      w.rainKeep -= dt;
+      if (!this.rain) {
+        w.dry -= dt;
+        if (w.dry <= 0 && density > RAIN_START) w.chance -= (0.05 + 0.6 * (density - RAIN_START)) * dt / 60;
+        if (w.chance <= 0) {
+          this.rain = true;
+          this.rainAmount = RAIN_LOW;
+          w.rain = this._minutes(3, 10);
+          w.chance = 1;
+        }
+      } else if (!w.rainFade && w.rainKeep <= 0) {
+        w.rain -= dt;
+        w.shareFor -= dt;
+        if (w.shareFor <= 0) { w.share = 0.3 + 0.7 * r(); w.shareFor = this._minutes(1, 3); }
+        if (w.rain <= 0 || density < RAIN_STOP) w.rainFade = Math.max(0.0001, this.rainAmount - RAIN_LOW) / this._minutes(0.5, 1.5);
+        else {
+          // it can ease faster than the clouds can thin, so it keeps within what they allow
+          const d = Math.max(RAIN_LOW, w.share * Math.pow(density, 1.5)) - this.rainAmount;
+          this.rainAmount += clamp(d, -0.5 * dt / 60, 0.3 * dt / 60);
+        }
+      }
+
+      w.waves -= dt;
+      w.wavesKeep -= dt;
+      const fair = density < RAIN_START && !this.rain;
+      if (this.waves ? w.waves <= 0 && fair : w.wavesKeep <= 0 && (w.waves <= 0 || !fair)) {
+        this.waves = !this.waves;
+        w.waves = this.waves ? this._minutes(8, 20) : this._minutes(2, 5);
+      }
+
+      w.gullsKeep -= dt;
+      if (!this.flockLeaving) {
+        const wet = this.rain && this.rainAmount > 0.3;
+        w.gulls -= dt;
+        if (this.gulls) { if (w.gulls <= 0 || (wet && w.gullsKeep <= 0)) this._sendFlockOff(); }
+        else if (w.gulls <= 0 && !wet) { this._bringFlockIn(); w.gulls = this._minutes(4, 10); }
+      }
     }
 
     /** Show the rocky shore (on), or open sea to the bottom of the screen with nothing to crash on (off). */
@@ -826,19 +990,36 @@
     }
 
     /** Breaking waves (on), or a calm sea that still moves but never forms white crests (off). */
-    setWaves(on) { this.waves = !!on; }
+    setWaves(on) {
+      this.waves = !!on;
+      this._hold('waves');
+    }
 
     /** Start the rain, or stop it: drops already in the air still land. */
-    setRain(on) { this.rain = !!on; }
+    setRain(on) {
+      if (this.rain && !on && this.auto) this.rainAmount = this.weather.chosen;   // not whatever it had drifted to
+      this.rain = !!on;
+      this.weather.rainFade = 0;
+      this._hold('rain');
+    }
 
     /** How hard it rains, near and far: 0.01 to 1 (full rain). Leave it out for the default, 1. */
     setRainAmount(amount) {
       amount = amount == null || amount === '' ? NaN : Number(amount);
-      this.rainAmount = isFinite(amount) ? clamp(amount, 0.01, 1) : 1;
+      this.rainAmount = this.weather.chosen = isFinite(amount) ? clamp(amount, 0.01, 1) : 1;
+      this.weather.rainFade = 0;
+      if (this.rain) this._hold('rain');
     }
 
-    /** Show or hide the flock of gulls. */
-    setGulls(on) { this.gulls = !!on; }
+    /** Show the flock of gulls, which flies in from the sides, or send it off: it leaves by the sides. */
+    setGulls(on) {
+      if (on) this._bringFlockIn();
+      else {
+        if (this.gulls && !this.flockLeaving) this._sendFlockOff();
+        this.gulls = false;
+      }
+      this._hold('gulls');
+    }
 
     /** Show or hide the sun (and its shimmer on the water). */
     setSun(on) {
@@ -874,6 +1055,7 @@
     /** Show the clouds (on), or clear the sky, leaving a scatter of sun-coloured dots around the sun (off). */
     setSky(on) {
       this.sky = !!on;
+      this._hold('clouds');
       this.skyT = NaN;                                    // redraw the sky now
     }
 
@@ -881,6 +1063,7 @@
     setClouds(density) {
       density = density == null || density === '' ? NaN : Number(density);
       this.clouds = isFinite(density) ? clamp(density, 0, 1) : 0.5;
+      this._hold('clouds');
       this.skyT = NaN;                                    // redraw the sky now
     }
 
@@ -970,7 +1153,7 @@
       this.glow = (1 - RAIN_GLOW_DIM * this.gloom) * this.lit.power;
       this._drawHorizon();
       this._drawSky();
-      if (this.gulls) this._drawGulls();
+      if (this.gulls || this.flockLeaving) this._drawGulls();
       this._drawSea();
       this._drawRain();
       this._drawSpray();
