@@ -8,7 +8,7 @@
   const PAGE_BG = '#070b12', PLAIN_INK = '#b9c7d6';     // page colour, and the ink for plain text
 
   const $ = (id) => document.getElementById(id);
-  const screen = $('screen'), ctx = screen.getContext('2d'), panel = $('panel'), showBtn = $('show');
+  const screen = $('screen'), ctx = screen.getContext('2d', { alpha: false }), panel = $('panel'), showBtn = $('show');
   const scaleIn = $('scale'), fpsIn = $('fps'), colorIn = $('color'), sunIn = $('sun'), skyIn = $('sky'), gullsIn = $('gulls'), seedIn = $('seed');
   const rocksIn = $('rocks'), wavesIn = $('waves'), sunHueIn = $('sunHue'), sunHueOut = $('sunHueOut'), mlgIn = $('mlg'), rainIn = $('rain'), cloudsIn = $('clouds'), cloudsOut = $('cloudsOut');
   const sunSizeIn = $('sunSize'), sunSizeOut = $('sunSizeOut');
@@ -53,82 +53,90 @@
   let last = 0, nextDue = 0, measured = state.fps;
 
   // ---- glyph renderer
-  // Each printable character is drawn once, in white, into an atlas. The glyphs of the current
-  // frame live on an offscreen "mask" canvas that is kept between frames: only cells whose
-  // character changed are redrawn there (a few dozen a frame at 60 fps), as cheap image copies.
-  // Colour goes on in one step: the frame's colours become a tiny image, one pixel per cell,
-  // stretched over the grid and kept only where there is ink ('source-in').
+  // Filling pixels is the slowest part of showing a frame, above all without a fast GPU, so this only
+  // touches those that change. Each character is drawn once at the start, and its inked pixels are
+  // kept as a list: where they are in a cell, and how strong. A copy of the screen is kept in memory;
+  // when a cell's character or colour changes, just its inked pixels are rewritten there, and then
+  // the rows that changed are copied to the canvas.
   function createGlyphRenderer(canvas, font) {
-    const ctx = canvas.getContext('2d');
-    const atlas = document.createElement('canvas'), actx = atlas.getContext('2d');
-    const mask = document.createElement('canvas'), mctx = mask.getContext('2d');
-    const tint = document.createElement('canvas'), tctx = tint.getContext('2d');
-    const srcX = new Int32Array(128), srcY = new Int32Array(128);
+    const ctx = canvas.getContext('2d', { alpha: false });
     const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
-    let cols = 0, rows = 0, cellW = 0, cellH = 0, gx = 0, gy = 0;
-    let colX = null, rowY = null, shown = null, img = null, px = null;
+    const pack = littleEndian ? (r, g, b) => (0xff000000 | (b << 16) | (g << 8) | r) >>> 0 : (r, g, b) => ((r << 24) | (g << 16) | (b << 8) | 255) >>> 0;
+    const hex = (css) => parseInt(css.slice(1), 16);       // '#rrggbb' → 0xRRGGBB
+    let cols = 0, rows = 0, showCols = 0, showRows = 0, cellW = 0, cellH = 0, gx = 0, gy = 0;
+    let glyphs = null, shown = null, shownCol = null, img = null, px = null, bg = 0, bgPx = 0;
 
-    /** Sizes are in CSS pixels; the renderer works in device pixels. A cell should be whole device pixels. */
+    /** Sizes are in CSS pixels; the renderer works in device pixels. A cell should be whole device pixels. bg: page colour. */
     function setup(o) {
       cols = o.cols; rows = o.rows;
       cellW = Math.max(1, Math.round(o.cw * o.dpr)); cellH = Math.max(1, Math.round(o.lineH * o.dpr));
       gx = Math.round(o.ox * o.dpr); gy = Math.round(o.oy * o.dpr);
-      atlas.width = cellW * 16; atlas.height = cellH * 6;    // printable ASCII, 16 to a row
-      actx.font = o.fontPx * o.dpr + 'px ' + font;
-      actx.textBaseline = 'middle';
-      actx.fillStyle = '#fff';
-      for (let c = 33; c < 127; c++) {
-        const k = c - 33;
-        srcX[c] = (k % 16) * cellW; srcY[c] = Math.floor(k / 16) * cellH;
-        actx.save();
-        actx.beginPath(); actx.rect(srcX[c], srcY[c], cellW, cellH); actx.clip();   // a glyph stays in its cell
-        actx.fillText(String.fromCharCode(c), srcX[c], srcY[c] + cellH / 2);
-        actx.restore();
-      }
-      colX = new Int32Array(cols); rowY = new Int32Array(rows);
-      for (let x = 0; x < cols; x++) colX[x] = gx + x * cellW;
-      for (let y = 0; y < rows; y++) rowY[y] = gy + y * cellH;
-      mask.width = canvas.width; mask.height = canvas.height; // (also clears it)
-      shown = new Uint8Array(cols * rows).fill(32);         // what the mask holds: blank
-      tint.width = cols; tint.height = rows;
-      img = tctx.createImageData(cols, rows);
-      px = new Uint32Array(img.data.buffer);
+      const W = canvas.width, H = canvas.height;
+      showCols = Math.min(cols, Math.floor((W - gx) / cellW)); showRows = Math.min(rows, Math.floor((H - gy) / cellH));
+      bg = hex(o.bg);
+      bgPx = pack(bg >> 16, (bg >> 8) & 255, bg & 255);
+      glyphs = readGlyphs(o.fontPx * o.dpr, W);
+      shown = new Uint8Array(cols * rows).fill(32);         // what is on the screen: blank
+      shownCol = new Uint32Array(cols * rows);
+      img = ctx.createImageData(W, H);
+      px = new Uint32Array(img.data.buffer).fill(bgPx);
+      ctx.putImageData(img, 0, 0);
     }
 
-    /** Draw a frame. plain: a CSS colour for every glyph, or null to use the frame's colours. bg: page colour. */
-    function draw(chars, colors, plain, bg) {
-      // 1. bring the mask up to date, cell by cell, where the character changed
-      for (let y = 0, i = 0; y < rows; y++) {
-        const dy = rowY[y];
-        for (let x = 0; x < cols; x++, i++) {
-          const ch = chars[i];
-          if (ch === shown[i]) continue;
-          shown[i] = ch;
-          mctx.clearRect(colX[x], dy, cellW, cellH);
-          if (ch > 32 && ch < 127) mctx.drawImage(atlas, srcX[ch], srcY[ch], cellW, cellH, colX[x], dy, cellW, cellH);
+    /** The inked pixels of each printable character: their offsets from the cell's corner in an image W wide, and alphas. */
+    function readGlyphs(size, W) {
+      const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), out = [];
+      c.width = cellW; c.height = cellH;                   // the canvas's edge keeps a glyph in its cell
+      g.font = size + 'px ' + font;
+      g.textBaseline = 'middle';
+      g.fillStyle = '#fff';
+      for (let ch = 0; ch < 128; ch++) {
+        const at = [], alpha = [];
+        if (ch > 32 && ch < 127) {
+          g.clearRect(0, 0, cellW, cellH);
+          g.fillText(String.fromCharCode(ch), 0, cellH / 2);
+          const d = g.getImageData(0, 0, cellW, cellH).data;
+          for (let i = 0; i < cellW * cellH; i++) if (d[i * 4 + 3]) { at.push(Math.floor(i / cellW) * W + i % cellW); alpha.push(d[i * 4 + 3]); }
         }
+        out.push({ at: Int32Array.from(at), alpha: Uint8Array.from(alpha) });
       }
-      // 2. glyphs → screen, 3. colour them, 4. background behind
-      const W = canvas.width, H = canvas.height;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalCompositeOperation = 'copy';
-      ctx.drawImage(mask, 0, 0);
-      ctx.globalCompositeOperation = 'source-in';
-      if (plain) {
-        ctx.fillStyle = plain;
-        ctx.fillRect(0, 0, W, H);
-      } else {
-        const n = cols * rows;
-        if (littleEndian) for (let i = 0; i < n; i++) { const c = colors[i]; px[i] = 0xff000000 | ((c & 255) << 16) | (c & 0xff00) | (c >>> 16); }
-        else for (let i = 0; i < n; i++) px[i] = ((colors[i] << 8) | 255) >>> 0;
-        tctx.putImageData(img, 0, 0);
-        ctx.imageSmoothingEnabled = false;             // hard edges: one colour per cell
-        ctx.drawImage(tint, 0, 0, cols, rows, gx, gy, cols * cellW, rows * cellH);
+      return out;
+    }
+
+    /** Draw character ch in colour c with its cell's corner at pixel p, blended with the page colour. */
+    function ink(p, ch, c) {
+      const { at, alpha } = glyphs[ch], r = c >> 16, g = (c >> 8) & 255, b = c & 255, full = pack(r, g, b);
+      const br = bg >> 16, bgG = (bg >> 8) & 255, bb = bg & 255;
+      for (let k = 0; k < at.length; k++) {
+        const a = alpha[k], n = 255 - a;
+        px[p + at[k]] = a === 255 ? full
+          : pack(((r * a + br * n) / 255 + 0.5) | 0, ((g * a + bgG * n) / 255 + 0.5) | 0, ((b * a + bb * n) / 255 + 0.5) | 0);
       }
-      ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    /** Draw a frame. plain: a CSS colour for every glyph, or null to use the frame's colours. */
+    function draw(chars, colors, plain) {
+      const W = canvas.width, one = plain ? hex(plain) : 0;
+      const copy = (y0, y1) => ctx.putImageData(img, 0, 0, gx, gy + y0 * cellH, showCols * cellW, (y1 - y0) * cellH);
+      let from = -1;                                        // start of the current run of changed rows
+      for (let y = 0; y < showRows; y++) {
+        let changed = false;
+        for (let x = 0, i = y * cols, p = (gy + y * cellH) * W + gx; x < showCols; x++, i++, p += cellW) {
+          const ch = chars[i], was = shown[i], c = plain ? one : colors[i];
+          if (ch === was && (ch === 32 || c === shownCol[i])) continue;   // (the colour of a blank can't be seen)
+          if (ch !== was) {
+            const { at } = glyphs[was];
+            for (let k = 0; k < at.length; k++) px[p + at[k]] = bgPx;
+          }
+          ink(p, ch, c);
+          shown[i] = ch;
+          shownCol[i] = c;
+          changed = true;
+        }
+        if (changed && from < 0) from = y;
+        if (!changed && from >= 0) { copy(from, y); from = -1; }
+      }
+      if (from >= 0) copy(from, showRows);
     }
 
     return { setup, draw };
@@ -153,7 +161,7 @@
     rows = Math.max(4, Math.floor(H / lineH));
     ox = Math.round(Math.max(0, (W - cols * cw) / 2) * dpr) / dpr;   // centre the grid in the window
     oy = Math.round(Math.max(0, (H - rows * lineH) / 2) * dpr) / dpr;
-    renderer.setup({ cols, rows, cw, lineH, ox, oy, fontPx, dpr });
+    renderer.setup({ cols, rows, cw, lineH, ox, oy, fontPx, dpr, bg: PAGE_BG });
     if (scene) scene.resize(cols, rows);
     updateLabels();
   }
@@ -176,7 +184,7 @@
 
   function draw() {
     const frame = scene.render();
-    renderer.draw(frame.chars, frame.colors, state.color ? null : PLAIN_INK, PAGE_BG);
+    renderer.draw(frame.chars, frame.colors, state.color ? null : PLAIN_INK);
   }
 
   function frame(now) {

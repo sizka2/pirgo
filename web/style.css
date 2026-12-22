@@ -1,7 +1,7 @@
 :root {
   --bg: #070b12;
   --fg: #b9c7d6;
-  --panel: rgba(12, 18, 28, 0.86);
+  --panel: rgba(12, 18, 28, 0.94);
   --line: rgba(150, 175, 200, 0.22);
   --accent: #7cc6e6;
 }
@@ -43,7 +43,6 @@ html, body {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  backdrop-filter: blur(6px);
   display: grid;
   gap: 6px;
 }

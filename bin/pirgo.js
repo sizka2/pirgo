@@ -183,6 +183,7 @@ if (!interactive && opts.frames == null) {
 const ESC = '\x1b[';
 let cleared = false;
 let needClear = true;
+let onScreen = [];                      // the rows as last written: rows that haven't changed are not sent again
 let flash = '';
 let flashUntil = 0;
 let framesLeft = opts.frames;
@@ -199,12 +200,13 @@ function statusLine() {
 
 function draw() {
   let buf = '';
-  if (needClear) { buf += ESC + '0m' + ESC + '2J'; needClear = false; }
+  if (needClear) { buf += ESC + '0m' + ESC + '2J'; needClear = false; onScreen = []; }
   const lines = frameLines();
   const offX = Math.max(0, Math.floor((size.termCols - size.cols) / 2));
   const offY = Math.max(0, Math.floor((size.termRows - size.rows) / 2));
   const maxRows = Math.min(lines.length, size.termRows);
-  for (let y = 0; y < maxRows; y++) buf += ESC + (offY + y + 1) + ';' + (offX + 1) + 'H' + lines[y];
+  for (let y = 0; y < maxRows; y++) if (lines[y] !== onScreen[y]) buf += ESC + (offY + y + 1) + ';' + (offX + 1) + 'H' + lines[y];
+  onScreen = lines;
   if (state.status) {
     const text = statusLine().slice(0, size.termCols - 1);
     buf += ESC + (size.termRows + 1) + ';1H' + ESC + '0m' + ESC + '2K' + (state.color ? ESC + '2m' : '') + text + ESC + '0m';

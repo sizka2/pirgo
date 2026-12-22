@@ -88,10 +88,15 @@
     return { z: new Float64Array(n).fill(NaN), a: new Float64Array(n), b: new Float64Array(n) };
   }
 
-  /** noise3(s, x, y, z) for cell i, where x and y must be the same for that cell every time. */
-  function noise3c(c, i, s, x, y, z) {
-    const zi = Math.floor(z), zf = z - zi, w = zf * zf * (3 - 2 * zf);
-    const k = c.z[i];
+  /** The two planes either side of z, and how far to blend between them: the same for every cell at one moment. */
+  function zSlice(z) {
+    const i = Math.floor(z), f = z - i;
+    return { i, w: f * f * (3 - 2 * f) };
+  }
+
+  /** noise3(s, x, y, z) for cell i, where x and y must be the same for that cell every time, and slice = zSlice(z). */
+  function noise3c(c, i, s, x, y, slice) {
+    const zi = slice.i, k = c.z[i];
     if (k !== zi) {
       if (k === zi - 1) c.a[i] = c.b[i];                 // time moved on by one plane: reuse it
       else c.a[i] = noisePlane(s, x, y, zi);
@@ -99,7 +104,7 @@
       c.z[i] = zi;
     }
     const y0 = c.a[i];
-    return y0 + (c.b[i] - y0) * w;
+    return y0 + (c.b[i] - y0) * slice.w;
   }
 
   function fbm1(s, x, oct) {
@@ -108,10 +113,43 @@
     return sum / norm;
   }
 
-  function fbm3(s, x, y, z, oct) {
-    let a = 0.5, f = 1, sum = 0, norm = 0;
-    for (let i = 0; i < oct; i++) { sum += a * noise3(s + i * 1013, x * f, y * f, z * f); norm += a; a *= 0.5; f *= 2; }
-    return sum / norm;
+  /**
+   * Fractal noise (octaves of noise3) along a row, where y and z are fixed and only x changes. The
+   * noise is hashed once per whole step of x, then only blended for each cell in between: far
+   * fewer hashes than 8 per octave per cell.
+   */
+  class FbmRow {
+    constructor(oct) {
+      this.oct = oct;
+      this.lattice = Array.from({ length: oct }, () => new Float64Array(64));
+      this.first = new Int32Array(oct);
+    }
+
+    /** Prepare a row that runs from x0 to x1. */
+    start(s, y, z, x0, x1) {
+      for (let o = 0, f = 1; o < this.oct; o++, f *= 2) {
+        const so = s + o * 1013, yi = Math.floor(y * f), zi = Math.floor(z * f), yf = y * f - yi, zf = z * f - zi;
+        const v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+        const first = this.first[o] = Math.floor(x0 * f), n = Math.floor(x1 * f) - first + 2;
+        if (this.lattice[o].length < n) this.lattice[o] = new Float64Array(n * 2);
+        for (let k = 0, lat = this.lattice[o]; k < n; k++) {
+          const xi = first + k;
+          const a = hash3(so, xi, yi, zi), b = hash3(so, xi, yi + 1, zi), c = hash3(so, xi, yi, zi + 1), d = hash3(so, xi, yi + 1, zi + 1);
+          const near = a + (b - a) * v, next = c + (d - c) * v;
+          lat[k] = near + (next - near) * w;
+        }
+      }
+    }
+
+    at(x) {
+      let a = 0.5, f = 1, sum = 0, norm = 0;
+      for (let o = 0; o < this.oct; o++) {
+        const xi = Math.floor(x * f), xf = x * f - xi, lat = this.lattice[o], k = xi - this.first[o];
+        sum += a * (lat[k] + (lat[k + 1] - lat[k]) * xf * xf * (3 - 2 * xf));
+        norm += a; a *= 0.5; f *= 2;
+      }
+      return sum / norm;
+    }
   }
 
   function seedFrom(value) {
@@ -433,12 +471,14 @@
         }
         if (this.rockTop[x] < rows) this.hitZ[x] = this.zMid[this.rockTop[x] - 1];
       }
+      this.hitMax = this.hitZ.reduce((a, b) => Math.max(a, b), 0);
+      this.hitMin = this.hitZ.reduce((a, b) => (b ? Math.min(a, b) : a), Infinity);
 
       this.wash = new Float32Array(cols);          // foam at the foot of the rocks
       this.washTarget = new Float32Array(cols);
       this.dens = new Uint16Array(N);
-      this.skyCh = new Uint8Array(N);
-      this.skyCol = new Uint32Array(N);
+      this.skyCh = new Uint8Array(hRow * cols);
+      this.skyCol = new Uint32Array(hRow * cols);
       this.skyT = NaN;
       // time-varying noise at fixed cell positions (see noise3c)
       this.nGrain = noiseCache(N);                         // sky grain
@@ -540,13 +580,18 @@
         // bottom row, so it slides under the rocks instead of vanishing on contact
         if (this._passed(sw)) { this.swells.splice(i, 1); continue; }
 
-        // a crest crossing a column's rock line throws spray there
-        const prev = sw.prev || (sw.prev = new Float32Array(cols).fill(NaN));
+        // a crest crossing a column's rock line throws spray there. Only swells close to the rocks can
+        // (a tick moves them less than half a metre), and a crest's shape never changes, just its distance
+        const spread = sw.b + Math.abs(sw.tilt) * 0.8 * this.hitMax;
+        if (!this.rocks || sw.z - spread > this.hitMax + 1 || sw.z + spread < this.hitMin - 1) { sw.prev = null; continue; }
+        if (!sw.prev) {
+          sw.prev = new Float32Array(cols).fill(NaN);
+          sw.shape = Float64Array.from(this.hitZ, (hz, x) => sw.b * Math.sin(((x + 0.5) / cols - 0.5) * hz * 1.6 * sw.k + sw.p) + sw.tilt * ((x + 0.5) / cols - 0.5) * hz * 1.6);
+        }
+        const { prev, shape } = sw, hitZ = this.hitZ;
         for (let x = 0; x < cols; x++) {
-          const hz = this.hitZ[x];
-          if (!hz) continue;
-          const zc = this._crestZ(sw, ((x + 0.5) / cols - 0.5) * hz * 1.6);
-          if (this.rocks && prev[x] > hz && zc <= hz) this._splash(x, sw);   // (no rocks: nothing to crash on)
+          const hz = hitZ[x], zc = sw.z + shape[x];
+          if (hz && prev[x] > hz && zc <= hz) this._splash(x, sw);
           prev[x] = zc;
         }
       }
@@ -889,51 +934,48 @@
     _sunDot(i, x, y, d) {
       if (d >= 6 || y === this.hRow - 1) return -1;        // none touching the horizon
       const glow = Math.exp(-(d - 1) * (d - 1) / 4) * (1 - RAIN_GLOW_DIM * this.gloom) * this.lit.power;   // the same falloff as the glow on the clouds
-      const twinkle = noise3c(this.nTwinkle, i, this.seed + 96, x * 0.9, y * 1.7, this.t * 0.25);
+      const twinkle = noise3c(this.nTwinkle, i, this.seed + 96, x * 0.9, y * 1.7, this.twinkle);
       if (hash3(this.seed + 97, x, y, 0) < 0.7 * glow && twinkle > 0.3) return mixRgb(SKY_RAMP[0], this.lit.col, 0.35 + 0.6 * glow);
       return -1;
     }
 
-    /** One sky cell with the clouds off: the sun's or moon's disc, unclouded, and the dots around it. */
-    _clearSkyCell(i, x, y, sunX, sunY, sunR, put) {
-      const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;  // cells are about twice as tall as wide
-      const d = Math.sqrt(dx * dx + dy * dy) / sunR;
-      if (d < 1) {
-        put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(SKY_RAMP[0], d < 0.55 ? this.lit.core : this.lit.col, 1 - RAIN_SUN_DIM * this.gloom));
-        return;
-      }
-      const dot = this._sunDot(i, x, y, d);
-      if (dot >= 0) put(i, SKY[1], dot);
-      else put(i, SKY[0]);
-    }
+    // Each part of the picture has its own method, drawing over what came before it.
 
     /** Rasterise the current state. Returns {cols, rows, chars, colors} (reused between calls). */
     render() {
-      const { cols, rows, hRow, rock, rockTop, wash, dens, swells, rocks } = this;
-      const active = this._active || (this._active = []);
-      const lit = this.lit = this._light(), LIGHT_COL = lit.col, CORE_COL = lit.core, GLINT_COL = lit.glint;
-      const shining = lit.shining, sunCol = lit.u * cols;
-      if (!this._rot || this._rot[0].length < swells.length) {
-        const m = Math.max(64, swells.length * 2);
-        this._rot = [new Float64Array(m), new Float64Array(m), new Float64Array(m), new Float64Array(m)];
-      }
-      const [sn, cs, sd, cd] = this._rot;
-      const { chars, colors } = this.frame;
-      const s = this.seed, t = this.t;
-      const disc = 1 - RAIN_SUN_DIM * this.gloom, glow = (1 - RAIN_GLOW_DIM * this.gloom) * lit.power;   // rain dims the sun and moon
-      const put = (i, tn, col) => { chars[i] = tn.ch; colors[i] = col === undefined ? tn.col : col; };
+      this.lit = this._light();
+      // rain dims the sun and moon: their light on the sky and water
+      this.glow = (1 - RAIN_GLOW_DIM * this.gloom) * this.lit.power;
+      this._drawHorizon();
+      this._drawSky();
+      if (this.gulls) this._drawGulls();
+      this._drawSea();
+      this._drawRain();
+      this._drawSpray();
+      return this.frame;
+    }
 
-      // the horizon's shape: high (+1) where an incoming crest stands up, low (-1) in some
-      // of the lulls between swells, level (0) otherwise. It never changes row.
-      const hy = this.hy, zh = this.zHorizon, zs = this.spawnZ, zmidH = (zh + zs) / 2;
-      const bandZ = zh * 1.2, bandW = (zs - zh) * 0.12;
-      const hcap = this.hcap;                               // whitecap strength along the horizon
-      hcap.fill(0);
+    _put(i, tn, col) {
+      this.frame.chars[i] = tn.ch;
+      this.frame.colors[i] = col === undefined ? tn.col : col;
+    }
+
+    /**
+     * The horizon's shape: high (+1) where an incoming crest stands up, low (-1) in some
+     * of the lulls between swells, level (0) otherwise. It never changes row.
+     */
+    _drawHorizon() {
+      const { cols, hRow, swells, hy, hcap, lit, seed: s, t } = this;
+      const zh = this.zHorizon, zs = this.spawnZ, zmidH = (zh + zs) / 2;
+      const bandZ = zh * 1.2, bandW = (zs - zh) * 0.12, xMax = 0.8 * zmidH;
+      // only the swells that can reach the band just beyond the horizon matter
+      const near = swells.filter((sw) => Math.abs(sw.z - bandZ) <= 3 * bandW + sw.b + Math.abs(sw.tilt) * xMax);
+      hcap.fill(0);                                         // whitecap strength along the horizon
       for (let x = 0; x < cols; x++) {
         const X = ((x + 0.5) / cols - 0.5) * zmidH * 1.6;
         let H = 0;
-        for (let j = 0; j < swells.length; j++) {
-          const sw = swells[j], zc = this._crestZ(sw, X);
+        for (let j = 0; j < near.length; j++) {
+          const sw = near[j], zc = this._crestZ(sw, X);
           // a narrow band just beyond the horizon, so the crest's wavy shape shows along the line
           const q = (zc - bandZ) / bandW;
           if (q > 3 || q < -3) continue;
@@ -946,87 +988,130 @@
       for (let x = 1; x < cols - 1; x++) {                 // no single-character spikes
         if (hy[x] !== hy[x - 1] && hy[x] !== hy[x + 1]) hy[x] = hy[x - 1];
       }
-
+      const sunCol = lit.u * cols;
       for (let x = 0; x < cols; x++) {
         const tn = hy[x] > 0 ? HORIZON_HIGH : hy[x] < 0 ? HORIZON_LOW : HORIZON_LINE;
         let hc = hy[x] > 0 ? mixRgb(tn.col, WHITECAP, hcap[x] * 1.3) : tn.col;
-        if (shining) {
+        if (lit.shining) {
           const dx = (x + 0.5 - sunCol) / Math.max(2, cols * 0.03);
-          hc = mixRgb(hc, GLINT_COL, 0.45 * Math.exp(-dx * dx) * this.sunVis * glow * lit.water);
+          hc = mixRgb(hc, lit.glint, 0.45 * Math.exp(-dx * dx) * this.sunVis * this.glow * lit.water);
         }
-        put(hRow * cols + x, tn, hc);
+        this._put(hRow * cols + x, tn, hc);
       }
+    }
 
-      // sky: an overcast cloud deck that bunches up toward the horizon. It drifts very
-      // slowly, so it is only recomputed ten times a second and copied in between.
-      const nSky = hRow * cols;
-      if (!(Math.abs(t - this.skyT) < 0.1)) {
-        this.skyT = t;
-        const sunX = sunCol, sunY = hRow * (1 - lit.up);
-        const sunR = lit.r;                                 // disc radius, in columns; the dots and glow reach out to 6 radii
-        let visSum = 0, visN = 0;
-        // cloud density raises or lowers the whole noise field against the fixed tone thresholds
-        const cover = (this.clouds - 0.5) * (this.clouds < 0.5 ? 0.7 : 0.4);
-        for (let y = 0; y < hRow; y++) {
-          const up = (hRow - y - 0.5) / hRow;               // 0 at horizon → 1 at top
-          const depth = 1 / (up + 0.2);
-          for (let x = 0; x < cols; x++) {
-            const i = y * cols + x;
-            if (!this.sky) {                                 // clear sky: only the sun, ringed with dots
-              if (shining) this._clearSkyCell(i, x, y, sunX, sunY, sunR, put);
-              else put(i, SKY[0]);
-              continue;
-            }
-            const u = (x + 0.5) / cols;
-            const n = fbm3(s + 90, (u - 0.5) * depth * 1.4 - t * 0.02, depth * 1.1, t * 0.02, 3) + cover;
-            // an S-curve keeps cloud edges defined; a fine grain breaks up flat areas
-            const grain = noise3c(this.nGrain, i, s + 95, x * 0.9, y * 1.7, t * 0.08) - 0.5;
-            const lit = smoothstep(0.42, 0.72, n) + grain * 0.24;
-            const tn = SKY[n < 0.36 ? 0 : n < 0.45 ? 1 : n < 0.56 ? 2 : n < 0.7 ? 3 : 4];
-            let col = shade(SKY_RAMP, lit * 0.94);
-            if (shining) {
-              const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2;   // cells are about twice as tall as wide
-              const d = Math.sqrt(dx * dx + dy * dy) / sunR;
-              if (d < 6) {
-                const thin = 1 - 0.75 * smoothstep(0.45, 0.8, n);   // thick cloud hides it
-                if (d < 1.6) { visSum += thin; visN++; }
-                if (d < 1) {
-                  put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(col, d < 0.55 ? CORE_COL : LIGHT_COL, 0.85 * thin * disc));
-                  continue;
-                }
-                // the dots around the sun show in the gaps and through the thinnest cloud
-                const dot = n < 0.45 ? this._sunDot(i, x, y, d) : -1;
-                if (dot >= 0) { put(i, SKY[1], dot); continue; }
-                col = mixRgb(col, LIGHT_COL, 0.45 * Math.exp(-(d - 1) * (d - 1) / 4) * thin * glow);
+    /** The sky changes very slowly, so it is only recomputed ten times a second and copied in between. */
+    _drawSky() {
+      const { chars, colors } = this.frame, nSky = this.hRow * this.cols;
+      if (Math.abs(this.t - this.skyT) < 0.1) {
+        chars.set(this.skyCh);
+        colors.set(this.skyCol);
+        return;
+      }
+      this.skyT = this.t;
+      this.twinkle = zSlice(this.t * 0.25);
+      if (this.sky) this._drawClouds();
+      else this._drawClearSky();
+      this.skyCh.set(chars.subarray(0, nSky));
+      this.skyCol.set(colors.subarray(0, nSky));
+    }
+
+    /** The sky with the clouds off: blank but for the sun's or moon's disc, unclouded, and the dots around it. */
+    _drawClearSky() {
+      const { cols, hRow, lit } = this, { chars, colors } = this.frame, nSky = hRow * cols;
+      chars.fill(SP, 0, nSky);
+      colors.fill(0, 0, nSky);
+      this.sunVis = 1;
+      if (!lit.shining) return;
+      const sunX = lit.u * cols, sunY = hRow * (1 - lit.up), R = lit.r, dim = 1 - RAIN_SUN_DIM * this.gloom;
+      // nothing is drawn further than 6 radii out; cells are about twice as tall as wide
+      const x0 = Math.max(0, Math.floor(sunX - 6 * R) - 1), x1 = Math.min(cols, Math.ceil(sunX + 6 * R) + 1);
+      const y0 = Math.max(0, Math.floor(sunY - 3 * R) - 1), y1 = Math.min(hRow, Math.ceil(sunY + 3 * R) + 1);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const dx = x + 0.5 - sunX, dy = (y + 0.5 - sunY) * 2, d = Math.sqrt(dx * dx + dy * dy) / R, i = y * cols + x;
+        if (d < 1) {
+          this._put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(SKY_RAMP[0], d < 0.55 ? lit.core : lit.col, dim));
+          continue;
+        }
+        const dot = this._sunDot(i, x, y, d);
+        if (dot >= 0) this._put(i, SKY[1], dot);
+      }
+    }
+
+    /** An overcast cloud deck that bunches up toward the horizon, with the sun or moon behind it. */
+    _drawClouds() {
+      const { cols, hRow, lit, seed: s, t } = this;
+      const sunX = lit.u * cols, sunY = hRow * (1 - lit.up), R = lit.r, dim = 1 - RAIN_SUN_DIM * this.gloom;
+      // cloud density raises or lowers the whole noise field against the fixed tone thresholds
+      const cover = (this.clouds - 0.5) * (this.clouds < 0.5 ? 0.7 : 0.4);
+      const grainZ = zSlice(t * 0.08), field = this._cloudRow || (this._cloudRow = new FbmRow(3));
+      let visSum = 0, visN = 0;
+      for (let y = 0; y < hRow; y++) {
+        const up = (hRow - y - 0.5) / hRow;                 // 0 at horizon → 1 at top
+        const depth = 1 / (up + 0.2), dy = (y + 0.5 - sunY) * 2;   // cells are about twice as tall as wide
+        const xAt = (x) => ((x + 0.5) / cols - 0.5) * depth * 1.4 - t * 0.02;
+        field.start(s + 90, depth * 1.1, t * 0.02, xAt(0), xAt(cols - 1));
+        for (let x = 0; x < cols; x++) {
+          const i = y * cols + x;
+          const n = field.at(xAt(x)) + cover;
+          // an S-curve keeps cloud edges defined; a fine grain breaks up flat areas
+          const grain = noise3c(this.nGrain, i, s + 95, x * 0.9, y * 1.7, grainZ) - 0.5;
+          const tn = SKY[n < 0.36 ? 0 : n < 0.45 ? 1 : n < 0.56 ? 2 : n < 0.7 ? 3 : 4];
+          let col = shade(SKY_RAMP, (smoothstep(0.42, 0.72, n) + grain * 0.24) * 0.94);
+          if (lit.shining) {
+            const dx = x + 0.5 - sunX, d = Math.sqrt(dx * dx + dy * dy) / R;
+            if (d < 6) {
+              const thin = 1 - 0.75 * smoothstep(0.45, 0.8, n);   // thick cloud hides it
+              if (d < 1.6) { visSum += thin; visN++; }
+              if (d < 1) {
+                this._put(i, d < 0.55 ? SUN_CORE : SUN_RIM, mixRgb(col, d < 0.55 ? lit.core : lit.col, 0.85 * thin * dim));
+                continue;
               }
+              // the dots around the sun show in the gaps and through the thinnest cloud
+              const dot = n < 0.45 ? this._sunDot(i, x, y, d) : -1;
+              if (dot >= 0) { this._put(i, SKY[1], dot); continue; }
+              col = mixRgb(col, lit.col, 0.45 * Math.exp(-(d - 1) * (d - 1) / 4) * thin * this.glow);
             }
-            put(i, tn, col);
           }
-        }
-        this.sunVis = visN ? visSum / visN : 1;
-        this.skyCh.set(chars.subarray(0, nSky));
-        this.skyCol.set(colors.subarray(0, nSky));
-      } else {
-        chars.set(this.skyCh.subarray(0, nSky));
-        colors.set(this.skyCol.subarray(0, nSky));
-      }
-
-      // gulls: one character each, in the bird's own shade of purple
-      if (this.gulls) {
-        for (const b of this.flock) {
-          const x = Math.floor(b.x * cols), y = Math.floor(b.y * hRow);
-          if (x < 0 || x >= cols || y < 0 || y > hRow - 2) continue;
-          const down = b.flap > 0 && Math.sin(b.phase) < 0;
-          put(y * cols + x, down ? GULL_DOWN : GULL_UP, b.col);
+          this._put(i, tn, col);
         }
       }
+      this.sunVis = visN ? visSum / visN : 1;
+    }
 
-      // sea and rocks
+    /** Gulls: one character each, in the bird's own shade of purple. */
+    _drawGulls() {
+      const { cols, hRow } = this;
+      for (const b of this.flock) {
+        const x = Math.floor(b.x * cols), y = Math.floor(b.y * hRow);
+        if (x < 0 || x >= cols || y < 0 || y > hRow - 2) continue;
+        const down = b.flap > 0 && Math.sin(b.phase) < 0;
+        this._put(y * cols + x, down ? GULL_DOWN : GULL_UP, b.col);
+      }
+    }
+
+    /** The sea and the rocks. This is most of the engine's work: whatever is fixed for a row is worked out once per row. */
+    _drawSea() {
+      const { cols, rows, hRow, rock, rockTop, rocks, wash, swells, lit, seed: s, t, sunVis, glow } = this;
+      const { chars, colors } = this.frame, { nRipple, nFoam, nGlint } = this;
+      const put = (i, tn, col) => { chars[i] = tn.ch; colors[i] = col; };
+      if (!this._rot || this._rot[0].length < swells.length) {
+        const m = Math.max(64, swells.length * 2);
+        this._rot = Array.from({ length: 9 }, () => new Float64Array(m));
+      }
+      // for each swell in reach of the row: sin and cos of its crest, their step, and its own numbers
+      const [sn, cs, sd, cd, sz, sb, st, front, back] = this._rot, active = [];
+      const rippleZ = zSlice(t * 0.6), foamZ = zSlice(t * 0.4), glintZ = zSlice(t * 2.4);
+      const sunCol = lit.u * cols, GLINT_COL = lit.glint;
+      const glintLo = 0.56 - 0.18 * lit.low, glintHi = 0.82 - 0.12 * lit.low;
       for (let y = hRow + 1; y < rows; y++) {
         const zn = this.zNear[y], zf = this.zFar[y], zm = this.zMid[y];
         const far = zm > 35;                                // distant sea: dim strokes, so nothing outshines the horizon
-        const fade = 1 / (1 + zm / 90);                     // distant crests are fainter
+        const bright = 0.6 + 0.4 * (1 / (1 + zm / 90));     // distant crests are fainter
         const xMaxRow = 0.5 * zm * 1.6;
+        // near the horizon one row spans a lot of sea; a crest only covers part of it
+        const cover = Math.min(1, Math.sqrt(16 / (zf - zn)));
+        const glintW = cols * (0.012 + 0.07 * (y - hRow) / (rows - hRow)) * (1 + 0.5 * lit.low);
         let na = 0;
         for (let j = 0; j < swells.length; j++) {
           const sw = swells[j], spread = sw.b + Math.abs(sw.tilt) * xMaxRow, reach = 3 * sw.L * 1.3;
@@ -1034,6 +1119,7 @@
             // sin(X·k + p) is stepped along the row by rotation instead of calling Math.sin per cell
             const a0 = -xMaxRow * (1 - 1 / cols) * sw.k + sw.p, da = (2 * xMaxRow / cols) * sw.k;
             sn[na] = Math.sin(a0); cs[na] = Math.cos(a0); sd[na] = Math.sin(da); cd[na] = Math.cos(da);
+            sz[na] = sw.z; sb[na] = sw.b; st[na] = sw.tilt; front[na] = sw.L * 0.7; back[na] = sw.L * 1.3;
             active[na++] = sw;
           }
         }
@@ -1050,28 +1136,23 @@
             continue;
           }
           const X = ((x + 0.5) / cols - 0.5) * zm * 1.6;
-          let val = 0.3 * noise3c(this.nRipple, i, s + 20, X * 0.12, zm * 0.25, t * 0.6);   // background ripple
-          // near the horizon one row spans a lot of sea; a crest only covers part of it
-          const cover = Math.min(1, Math.sqrt(16 / (zf - zn)));
+          let val = 0.3 * noise3c(nRipple, i, s + 20, X * 0.12, zm * 0.25, rippleZ);   // background ripple
           let foam = 0, cap = 0;
           for (let j = 0; j < na; j++) {
-            const sw = active[j];
-            const zc = sw.z + sw.b * sn[j] + sw.tilt * X;    // = this._crestZ(sw, X)
+            const zc = sz[j] + sb[j] * sn[j] + st[j] * X;    // = this._crestZ(sw, X)
             // distance from the crest to this row's slice of sea (0 if the crest is inside it)
             const d = zc < zn ? zn - zc : zc > zf ? zc - zf : 0;
             const behind = zm > zc;                           // row lies seaward of the crest
-            const q = d / (sw.L * (behind ? 1.3 : 0.7));
+            const q = d / (behind ? back[j] : front[j]);
             if (q > 3) continue;
-            const g = Math.exp(-q * q);
-            val = Math.max(val, g * sw.A * (0.6 + 0.4 * fade) * cover + 0.05);
+            const sw = active[j], g = d === 0 ? 1 : Math.exp(-q * q);
+            val = Math.max(val, g * sw.A * bright * cover + 0.05);
             if (g > 0.35) cap = Math.max(cap, this._whitecap(sw, X, zc) * g);
             // breaking builds up over ~8 m of travel, and starts in patches along the crest
-            let brk = smoothstep(sw.breakZ + 2, sw.breakZ - 8, zc);
-            if (brk > 0) {
-              brk *= 0.55 + 0.9 * noise1(s + 40, X * 0.15 + sw.p * 7);
-              const trail = behind ? Math.exp(-(zm - zc) / (sw.L * 1.2)) : 0;
-              foam = Math.max(foam, Math.min(1, brk) * this.surf * (g * sw.A + trail * 0.5 * sw.A));
-            }
+            if (zc >= sw.breakZ + 2) continue;
+            const brk = smoothstep(sw.breakZ + 2, sw.breakZ - 8, zc) * (0.55 + 0.9 * noise1(s + 40, X * 0.15 + sw.p * 7));
+            const trail = behind ? Math.exp(-(zm - zc) / (sw.L * 1.2)) : 0;
+            foam = Math.max(foam, Math.min(1, brk) * this.surf * (g * sw.A + trail * 0.5 * sw.A));
           }
           // foam washing at the foot of the rocks: one row, so the shoreline stays crisp
           const wv = wash[x];
@@ -1080,21 +1161,23 @@
             continue;
           }
           let white = -1;                                   // how far this cell is into foam
-          if (foam > 0.05) white = foam * 0.6 - noise3c(this.nFoam, i, s + 30, X * 0.5, zm * 0.7, t * 0.4) + 0.3;
+          if (foam > 0.05) white = foam * 0.6 - noise3c(nFoam, i, s + 30, X * 0.5, zm * 0.7, foamZ) + 0.3;
           if (white > 0.55 && foam > 0.8) { put(i, FOAM[1], shade(FOAM_RAMP, 0.85 + (white - 0.55))); continue; }
           if (white > 0.32) { put(i, FOAM[0], shade(FOAM_RAMP, 0.25 + (white - 0.32) * 2)); continue; }
           if (white > 0.2) { put(i, FLECK, shade(FOAM_RAMP, (white - 0.2) * 2)); continue; }
           let k = val < 0.18 ? 0 : val < 0.32 ? 1 : val < 0.5 ? 2 : val < 0.72 ? 3 : 4;
           // sun shimmer: a path of twinkling glints below the sun, widening toward the viewer
           let glint = 0;
-          if (shining) {
-            const dx = (x + 0.5 - sunCol) / (cols * (0.012 + 0.07 * (y - hRow) / (rows - hRow)) * (1 + 0.5 * lit.low));
+          if (lit.shining) {
+            const dx = (x + 0.5 - sunCol) / glintW;
             if (dx * dx < 6) {
-              const tw = noise3c(this.nGlint, i, s + 110, X * 0.8, zm * 1.4, t * 2.4);     // fast flicker
-              glint = smoothstep(0.56 - 0.18 * lit.low, 0.82 - 0.12 * lit.low, tw + 0.25 * val) * Math.exp(-dx * dx) * this.sunVis * glow * lit.water;
+              const tw = noise3c(nGlint, i, s + 110, X * 0.8, zm * 1.4, glintZ);     // fast flicker
+              glint = smoothstep(glintLo, glintHi, tw + 0.25 * val) * Math.exp(-dx * dx) * sunVis * glow * lit.water;
               if (glint > 0.15 && k < 2) k = 2;                // a glint shows even on flat water
             }
           }
+          if (white > 0.06 && !far && k < 3) k = 3;         // crest starting to whiten
+          if (k === 0) { put(i, SEA[0], 0); continue; }      // flat water is blank: no colour needed
           if (far) {
             const fc = mixRgb(shade(FAR_RAMP, (val - 0.32) / 0.4), WHITECAP, cap * 1.3);   // same glyph, white if capped
             put(i, k >= 3 ? FAR_CREST : k >= 2 ? FAR_SEA : SEA[0], glint > 0 ? mixRgb(fc, GLINT_COL, glint * 0.8) : fc);
@@ -1102,19 +1185,24 @@
           }
           let col = shade(SEA_RAMP, (val - 0.12) / 0.75);
           if (cap > 0) col = mixRgb(col, WHITECAP, cap * 1.3);
-          if (white > 0.06) col = mixRgb(col, FOAM_RAMP[0], (white - 0.06) / 0.14);   // crest starting to whiten
+          if (white > 0.06) col = mixRgb(col, FOAM_RAMP[0], (white - 0.06) / 0.14);
           if (glint > 0) col = mixRgb(col, GLINT_COL, glint * 0.8);
-          put(i, SEA[Math.max(k, white > 0.06 ? 3 : 0)], col);
+          put(i, SEA[k], col);
         }
       }
+    }
 
-      // rain: short streaks (two rows for the nearer drops), then the splashes. Like the spray,
-      // it never breaks the horizon line. The tiny background drops go first, and behind the rocks
-      const nCloud = this.sky ? nSky : 0;
+    /**
+     * Rain: short streaks (two rows for the nearer drops), then the splashes. Like the spray, it
+     * never breaks the horizon line. The tiny background drops go first, and behind the rocks.
+     */
+    _drawRain() {
+      const { cols, rows, hRow, rock, rocks } = this, { chars, colors } = this.frame;
+      const nCloud = this.sky ? hRow * cols : 0;
       const putRain = (i, tn, col) => {
         // over a cloud the drop only tints it (more where it's thin), keeping the cloud's own character; it shows in full in the gaps
         if (i < nCloud && chars[i] !== SP) colors[i] = mixRgb(colors[i], col, RAIN_IN_CLOUD[chars[i]]);
-        else put(i, tn, col);
+        else this._put(i, tn, col);
       };
       for (const d of this.farDrops) {
         const y = Math.floor(d.v * rows), i = y * cols + Math.floor(d.u * cols);
@@ -1128,20 +1216,24 @@
       }
       for (const p of this.drips) {
         const x = Math.floor(p.u * cols), y = Math.floor(p.v * rows);
-        if (x >= 0 && x < cols && y >= 0 && y < rows && y !== hRow) put(y * cols + x, RAIN_DRIP);
+        if (x >= 0 && x < cols && y >= 0 && y < rows && y !== hRow) this._put(y * cols + x, RAIN_DRIP);
       }
+    }
 
-      // spray on top of everything
-      dens.fill(0);
+    /** Spray on top of everything: the more particles in a cell, the heavier its glyph. */
+    _drawSpray() {
+      const { cols, rows, hRow, dens } = this, cells = [];
       for (const p of this.particles) {
         const x = Math.floor(p.u * cols), y = Math.floor(p.v * rows);
-        if (x >= 0 && x < cols && y >= 0 && y < rows) dens[y * cols + x]++;
+        if (x < 0 || x >= cols || y < 0 || y >= rows || y === hRow) continue;
+        const i = y * cols + x;
+        if (dens[i]++ === 0) cells.push(i);
       }
-      for (let i = 0; i < dens.length; i++) {
+      for (const i of cells) {
         const d = dens[i];
-        if (d > 0 && (i / cols | 0) !== hRow) put(i, SPRAY[d < 2 ? 0 : d < 3 ? 1 : d < 5 ? 2 : 3], shade(SPRAY_RAMP, (d - 1) / 6));
+        this._put(i, SPRAY[d < 2 ? 0 : d < 3 ? 1 : d < 5 ? 2 : 3], shade(SPRAY_RAMP, (d - 1) / 6));
+        dens[i] = 0;                                        // left clean for the next frame
       }
-      return this.frame;
     }
 
     stats() {
