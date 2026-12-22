@@ -76,6 +76,8 @@ npm link && pirgo --seed cliffs   # install the `pirgo` command globally
 
 Keys: `+`/`-` FPS · `]`/`[` resolution · `c` colour · `k` sky · `w` waves · `o` rocks · `n` rain · `s` sun · `t` real-time sun · `m` MLG · `a` automate · `g` gulls · `space` pause · `r` new seed · `h` status line · `q` quit.
 
+Where the status line is too narrow for every setting, `‹` and `›` show that there is more: `←` and `→` scroll it. `↑` expands it upwards, over the bottom of the scene, to show every setting at once, and `↓` brings back the single line.
+
 When output goes to a pipe or file, pirgo prints a single plain frame and exits (`pirgo --cols 100 --rows 30 > shore.txt`).
 
 ## Web
@@ -143,6 +145,7 @@ scene.resize(200, 60);              // change resolution at any time; the scene 
 ```
 src/pirgo.js     simulation + rendering engine (shared)
 bin/pirgo.js     terminal front-end
+bin/menu.js      lays out its menu
 index.html       web page
 web/app.js       web front-end (draws each frame on a <canvas>)
 web/sound.js     plays the sounds

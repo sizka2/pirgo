@@ -2,6 +2,7 @@
 'use strict';
 
 const Pirgo = require('../src/pirgo.js');
+const Menu = require('./menu.js');
 
 const HELP = `pirgo ${Pirgo.VERSION} — procedurally generated ASCII seascape: waves rolling in from the horizon
 and crashing on the rocks at your feet
@@ -51,7 +52,8 @@ Keys while running
   o         toggle rocks           n        toggle rain
   m         toggle MLG             a        toggle automatic environment
   t         toggle real-time sun
-  q         quit
+  left / right  scroll the menu    up       show the whole menu
+  q         quit                   down     back to one line
 `;
 
 // ------------------------------------------------------------------ args --
@@ -159,6 +161,9 @@ const state = {
   rocks: opts.rocks,
   rain: opts.rain,
   auto: opts.auto,
+  menuOpen: false,                      // the menu shows every setting, over the bottom of the scene
+  lineAt: 0,                            // how far the one-line menu is scrolled, in settings
+  panelAt: 0,                           // and the open one, in rows, where not all of them fit
 };
 
 function gridSize() {
@@ -195,6 +200,7 @@ const ESC = '\x1b[';
 let cleared = false;
 let needClear = true;
 let onScreen = [];                      // the rows as last written: rows that haven't changed are not sent again
+let menuShown = [];                     // the menu's rows as last written, from the top
 let flash = '';
 let flashUntil = 0;
 let framesLeft = opts.frames;
@@ -202,26 +208,64 @@ let timer = null;
 let last = process.hrtime.bigint();
 let measured = state.fps;
 
-function statusLine() {
-  if (flash && Date.now() < flashUntil) return flash;
+function menuItems() {
   const res = opts.cols || opts.rows ? `${size.cols}x${size.rows}` : `${Math.round(state.scale * 100)}% ${size.cols}x${size.rows}`;
-  return ` pirgo  fps ${state.fps} (${measured.toFixed(0)})  [+/-]   res ${res}  [ [ ] ]   colour ${state.color ? 'on' : 'off'}  [c]   sky ${state.sky ? 'on' : 'off'} [k]   sun ${state.sun ? 'on' : 'off'} [s]   real-time ${state.realSun ? 'on' : 'off'} [t]   gulls ${state.gulls ? 'on' : 'off'} [g]   waves ${state.waves ? 'on' : 'off'} [w]   rocks ${state.rocks ? 'on' : 'off'} [o]   rain ${state.rain ? 'on' : 'off'} [n]   auto ${state.auto ? 'on' : 'off'} [a]   MLG ${state.mlg ? 'on' : 'off'} [m]` +
-    `   ${state.paused ? 'paused' : 'pause'} [space]   seed ${scene.seed} [r]   hide [h]   quit [q]`;
+  const toggle = (name, on, key) => `${name} ${on ? 'on' : 'off'} [${key}]`;
+  return [
+    `fps ${state.fps} ${`(${Math.min(999, measured).toFixed(0)})`.padEnd(5)} [+/-]`,
+    `res ${res} [ [ ] ]`,
+    toggle('colour', state.color, 'c'),
+    toggle('sky', state.sky, 'k'),
+    toggle('sun', state.sun, 's'),
+    toggle('real-time', state.realSun, 't'),
+    toggle('gulls', state.gulls, 'g'),
+    toggle('waves', state.waves, 'w'),
+    toggle('rocks', state.rocks, 'o'),
+    toggle('rain', state.rain, 'n'),
+    toggle('auto', state.auto, 'a'),
+    toggle('MLG', state.mlg, 'm'),
+    `${state.paused ? 'paused' : 'pause'} [space]`,
+    `seed ${scene.seed} [r]`,
+    'hide [h]',
+    'quit [q]',
+  ];
+}
+
+/** The menu's rows, from the top; the last one is the bottom row of the terminal. */
+function menuRows() {
+  if (!state.status) return [];
+  const width = size.termCols - 1, message = flash && Date.now() < flashUntil ? flash : '';
+  if (!state.menuOpen) {
+    const { text, at } = Menu.line(['all [↑]', ...menuItems()], width, state.lineAt);
+    state.lineAt = at;
+    return [(message || text).slice(0, width)];
+  }
+  // a rule above it and a row for messages below, leaving at least a row of the scene
+  const { rows, at, before, after } = Menu.panel(menuItems(), width, size.termRows - 2, state.panelAt);
+  state.panelAt = at;
+  const more = before || after ? `   ${before ? '‹' : ' '} more [←/→] ${after ? '›' : ''}` : '';
+  return ['─'.repeat(width), ...rows, (message || ' less [↓]' + more).slice(0, width)];
 }
 
 function draw() {
   let buf = '';
-  if (needClear) { buf += ESC + '0m' + ESC + '2J'; needClear = false; onScreen = []; }
-  const lines = frameLines();
+  if (needClear) { buf += ESC + '0m' + ESC + '2J'; needClear = false; onScreen = []; menuShown = []; }
+  const lines = frameLines(), menu = menuRows();
   const offX = Math.max(0, Math.floor((size.termCols - size.cols) / 2));
   const offY = Math.max(0, Math.floor((size.termRows - size.rows) / 2));
   const maxRows = Math.min(lines.length, size.termRows);
-  for (let y = 0; y < maxRows; y++) if (lines[y] !== onScreen[y]) buf += ESC + (offY + y + 1) + ';' + (offX + 1) + 'H' + lines[y];
-  onScreen = lines;
-  if (state.status) {
-    const text = statusLine().slice(0, size.termCols - 1);
-    buf += ESC + (size.termRows + 1) + ';1H' + ESC + '0m' + ESC + '2K' + (state.color ? ESC + '2m' : '') + text + ESC + '0m';
+  const bottom = size.termRows + (state.status ? 1 : 0), top = bottom - menu.length;   // the menu covers the rows after top
+  for (let y = bottom - menuShown.length; y < top; y++) buf += ESC + (y + 1) + ';1H' + ESC + '0m' + ESC + '2K';   // it has shrunk
+  for (let y = 0; y < maxRows; y++) {
+    if (offY + y >= top) lines[y] = undefined;           // under the menu: to be written again once uncovered
+    else if (lines[y] !== onScreen[y]) buf += ESC + (offY + y + 1) + ';' + (offX + 1) + 'H' + lines[y];
   }
+  onScreen = lines;
+  menu.forEach((text, i) => {
+    if (menu.length === menuShown.length && text === menuShown[i]) return;
+    buf += ESC + (top + i + 1) + ';1H' + ESC + '0m' + ESC + '2K' + (state.color ? ESC + '2m' : '') + text + ESC + '0m';
+  });
+  menuShown = menu;
   out.write(buf);
 }
 
@@ -273,7 +317,15 @@ function onKey(key) {
       say(`real-time sun ${state.realSun ? 'on' : 'off'}`);
       break;
     case 'r': case 'R': scene = Pirgo.createScene({ cols: size.cols, rows: size.rows, sky: state.sky, clouds: scene.clouds, sun: state.sun, sunHue: opts.sunHue, sunSize: opts.sunSize, realSun: state.realSun, timeOfDay: state.time, latitude: opts.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: scene.rainAmount, auto: state.auto }); followScene(); needClear = true; say(`seed ${scene.seed}`); break;
-    case 'h': case 'H': state.status = !state.status; relayout(); break;
+    case 'h': case 'H': state.status = !state.status; state.menuOpen = false; relayout(); break;
+    case 'up':
+      state.menuOpen = true;
+      if (!state.status) { state.status = true; relayout(); }
+      break;
+    case 'down': state.menuOpen = false; break;
+    case 'left': case 'right':
+      if (state.status) state[state.menuOpen ? 'panelAt' : 'lineAt'] += key === 'left' ? -1 : 1;   // (menuRows keeps it in range)
+      break;
     default: return;
   }
   if (state.paused || key === ' ') draw();
@@ -304,8 +356,12 @@ if (process.stdin.isTTY && process.stdin.setRawMode) {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (data) => {
     if (data === '\x1b') return quit();       // bare Esc quits
-    if (data.startsWith('\x1b')) return;      // ignore arrow keys and other escape sequences
-    for (const k of data) onKey(k);
+    // arrow keys arrive as escape sequences, several at once when one is held; other sequences are ignored
+    for (const k of data.match(/\x1b(?:\[[0-9;?<]*[ -/]*[@-~]|O.|.)|[^]/g) || []) {
+      const arrow = /^\x1b[[O]([ABCD])$/.exec(k);
+      if (arrow) onKey({ A: 'up', B: 'down', C: 'right', D: 'left' }[arrow[1]]);
+      else if (k[0] !== '\x1b') onKey(k);
+    }
   });
 }
 
