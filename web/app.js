@@ -16,6 +16,10 @@
   const rainAmountIn = $('rainAmount'), rainAmountOut = $('rainAmountOut'), autoIn = $('auto');
   const scaleOut = $('scaleOut'), fpsOut = $('fpsOut'), pauseBtn = $('pause');
 
+  // the volume sliders, with their defaults in percent. In the URL and the ids they are volMaster, volCrash...
+  const VOLUMES = { master: 70, crash: 80, spray: 80, waves: 60, wind: 50, rain: 70, gulls: 70 };
+  const volId = (k) => 'vol' + k[0].toUpperCase() + k.slice(1);
+
   // ---- settings: defaults, overridable from the URL (?scale=1.5&fps=30&color=0&seed=abc)
   const params = new URLSearchParams(location.search);
   const num = (k, d, lo, hi) => {
@@ -42,12 +46,17 @@
     rain: params.get('rain') === '1' || params.get('rain') === 'true',       // off unless the URL turns it on
     rainAmount: Math.round(num('rainAmount', 100, 1, 100)),                 // rain intensity, in percent
     auto: params.get('auto') === '1' || params.get('auto') === 'true',       // off unless the URL turns it on
+    volumes: Object.keys(VOLUMES).reduce((o, k) => { o[k] = Math.round(num(volId(k), VOLUMES[k], 0, 100)); return o; }, {}),
+    sound: false,                                                            // always starts muted
     // respect reduced-motion: start on a still frame, the play button starts it
     paused: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
     seed: params.get('seed') || '',
   };
 
   if (state.time != null) state.realSun = false;
+
+  const sound = PirgoSound.create({ base: 'web/audio/', volumes: state.volumes });
+  const soundIn = $('sound'), soundNote = $('soundNote');
 
   let scene = null;
   let cols = 0, rows = 0, lineH = 0, cw = 0, fontPx = 0, ox = 0, oy = 0;
@@ -170,6 +179,7 @@
   // a new seed brings its own sun colour, unless a hue was given (from the URL, at start)
   function newScene(seed, sunHue) {
     scene = Pirgo.createScene({ seed: seed === '' ? undefined : seed, cols, rows, sky: state.sky, clouds: state.clouds / 100, sun: state.sun, sunHue: sunHue, sunSize: state.sunSize / 100, realSun: state.realSun, timeOfDay: state.time == null ? null : state.time / 60, latitude: state.lat, mlg: state.mlg, gulls: state.gulls, waves: state.waves, rocks: state.rocks, rain: state.rain, rainAmount: state.rainAmount / 100, auto: state.auto });
+    sound.follow(scene);
     followScene();
     sunHueIn.value = Math.round(scene.sunHue) % 360;
     updateLabels();
@@ -200,6 +210,7 @@
     if (dt > 0) measured = measured * 0.9 + (1 / dt) * 0.1;
     if (state.paused) return;
     scene.step(dt);
+    sound.update();
     followScene();
     if (state.mlg) { sunHueIn.value = Math.round(scene.sunHue) % 360; updateLabels(); }
     draw();
@@ -212,6 +223,7 @@
     sunSizeOut.textContent = state.sunSize + '%';
     cloudsOut.textContent = state.clouds + '%';
     rainAmountOut.textContent = state.rainAmount + '%';
+    for (const k in state.volumes) $(volId(k) + 'Out').textContent = state.volumes[k] + '%';
     if (scene) {
       sunHueOut.textContent = (Math.round(scene.sunHue) % 360) + '°';
       sunHueIn.style.setProperty('--thumb', cssColor(scene.sunCol));
@@ -382,8 +394,34 @@
     draw();
   }
 
+  /** Turn the sound on or off. The recordings are only fetched the first time it is turned on. */
+  function setSound(on) {
+    state.sound = on;
+    soundIn.checked = on;
+    soundNote.hidden = true;
+    sound.setOn(on).catch((err) => {
+      state.sound = soundIn.checked = false;
+      sound.setOn(false);
+      soundNote.textContent = location.protocol === 'file:'
+        ? 'Browsers block sound files on a page opened straight from disk. Run "npm run serve" and open it from there.'
+        : 'The sounds could not be loaded.';
+      soundNote.hidden = false;
+      if (location.protocol !== 'file:') console.warn(err);
+    });
+  }
+
+  function setVolume(k, v) {
+    state.volumes[k] = v;
+    sound.setVolume(k, v);
+    updateLabels();
+  }
+
+  /** The sound stops while the picture does. */
+  function runSound() { sound.setRunning(!state.paused && !document.hidden); }
+
   function togglePause() {
     state.paused = !state.paused;
+    runSound();
     last = 0;
     updateLabels();
   }
@@ -398,6 +436,7 @@
     const p = new URLSearchParams({ scale: state.scale, fps: state.fps, color: state.color ? 1 : 0, sky: state.sky ? 1 : 0, clouds: state.clouds, sun: state.sun ? 1 : 0, sunSize: state.sunSize, realSun: state.realSun ? 1 : 0, gulls: state.gulls ? 1 : 0, waves: state.waves ? 1 : 0, rocks: state.rocks ? 1 : 0, rain: state.rain ? 1 : 0, rainAmount: state.rainAmount, auto: state.auto ? 1 : 0, mlg: state.mlg ? 1 : 0, seed: state.seed });
     if (state.time != null) p.set('time', String(Math.floor(state.time / 60) * 100 + state.time % 60).padStart(4, '0'));
     if (state.lat != null) p.set('lat', state.lat);
+    for (const k in VOLUMES) if (state.volumes[k] !== VOLUMES[k]) p.set(volId(k), state.volumes[k]);
     const hue = Math.round(scene.sunHue) % 360;
     if (hue !== scene.defaultSunHue) p.set('sunHue', hue);   // only when it differs from the seed's own
     return location.href.split(/[?#]/)[0] + '?' + p.toString();
@@ -420,6 +459,9 @@
   rocksIn.addEventListener('change', () => setRocks(rocksIn.checked));
   rainIn.addEventListener('change', () => setRain(rainIn.checked));
   rainAmountIn.addEventListener('input', () => setRainAmount(parseFloat(rainAmountIn.value)));
+  soundIn.addEventListener('change', () => setSound(soundIn.checked));
+  for (const k in VOLUMES) $(volId(k)).addEventListener('input', (e) => setVolume(k, parseFloat(e.target.value)));
+  document.addEventListener('visibilitychange', runSound);
   seedIn.addEventListener('change', () => { newScene(seedIn.value.trim()); draw(); });
   $('reseed').addEventListener('click', () => { newScene(''); draw(); });
   pauseBtn.addEventListener('click', togglePause);
@@ -444,6 +486,7 @@
       case '[': setScale(state.scale - 0.1); break;
       case 'c': case 'C': setColor(!state.color); break;
       case 'a': case 'A': setAuto(!state.auto); break;
+      case 'u': case 'U': setSound(!state.sound); break;
       case 'k': case 'K': setSky(!state.sky); break;
       case 's': case 'S': setSun(!state.sun); break;
       case 't': case 'T': setRealSun(!state.realSun); break;
@@ -479,6 +522,8 @@
   gullsIn.checked = state.gulls;
   wavesIn.checked = state.waves;
   rocksIn.checked = state.rocks;
+  for (const k in VOLUMES) $(volId(k)).value = state.volumes[k];
+  runSound();
   autoIn.checked = state.auto;
   rainIn.checked = state.rain;
   rainAmountIn.value = state.rainAmount;

@@ -56,11 +56,31 @@
     <button type="button" id="pause" title="Pause (space)">pause</button>
     <button type="button" id="share" title="Copy a link with these settings">copy link</button>
   </div>
-  <p class="keys">keys: + − fps · [ ] resolution · c colour · a automate · k sky · n rain · s sun · t real-time sun · m MLG · w waves · o rocks · g gulls · space pause · r reseed · h hide</p>
+
+  <div class="sound">
+    <label class="check" title="Sound that follows the picture (u)"><input type="checkbox" id="sound"> Sound</label>
+    <p class="keys" id="soundNote" role="status" hidden></p>
+    <label for="volMaster">Master volume <output id="volMasterOut"></output></label>
+    <input type="range" id="volMaster" min="0" max="100" step="1">
+    <label for="volCrash">Wave crashes <output id="volCrashOut"></output></label>
+    <input type="range" id="volCrash" min="0" max="100" step="1">
+    <label for="volSpray">Sea spray <output id="volSprayOut"></output></label>
+    <input type="range" id="volSpray" min="0" max="100" step="1">
+    <label for="volWaves">Background waves <output id="volWavesOut"></output></label>
+    <input type="range" id="volWaves" min="0" max="100" step="1">
+    <label for="volWind">Wind <output id="volWindOut"></output></label>
+    <input type="range" id="volWind" min="0" max="100" step="1">
+    <label for="volRain">Rain <output id="volRainOut"></output></label>
+    <input type="range" id="volRain" min="0" max="100" step="1">
+    <label for="volGulls">Gulls <output id="volGullsOut"></output></label>
+    <input type="range" id="volGulls" min="0" max="100" step="1">
+  </div>
+  <p class="keys">keys: + − fps · [ ] resolution · c colour · a automate · k sky · n rain · s sun · t real-time sun · m MLG · w waves · o rocks · g gulls · u sound · space pause · r reseed · h hide</p>
 </form>
 <button type="button" id="show" title="Show controls (h)" hidden>controls</button>
 
 <script src="src/pirgo.js"></script>
+<script src="web/sound.js"></script>
 <script src="web/app.js"></script>
 </body>
 </html>

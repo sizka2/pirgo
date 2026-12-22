@@ -294,6 +294,10 @@
   const SHORE_RAMP = gradient([[132, 124, 114], [156, 147, 135], [180, 171, 158]], 16);
   const SPRAY_RAMP = gradient([[150, 168, 178], [190, 204, 212], [222, 230, 234], [248, 250, 251]], 24);
 
+  const HAZE = rgb(7, 11, 18);                        // what the clouds fade into toward the horizon: the page's dark
+  const HAZE_LEAST = 0.1;                             // how much of a cloud's colour is left just above the horizon
+  const HAZE_TOP = 0.7;                               // the share of the sky, from the horizon up, that fades
+
   const SKY = [                                      // overcast: gaps → thick cloud
     tone(' ', 0),
     tone('.', rgb(64, 68, 76)),
@@ -324,6 +328,11 @@
   const SHORE = tone('#', rgb(168, 158, 144));         // lit top edge of the stone
   const SPRAY = [tone('.', rgb(200, 212, 218)), tone(':', rgb(222, 230, 234)), tone('*', rgb(244, 247, 248)), tone('@', rgb(255, 255, 255))];
   const RAIN = tone('|', 0);                           // a falling drop, shaded by how near it is
+  const RAIN_LEFT = tone('/', 0), RAIN_RIGHT = tone('\\', 0);   // the same, slanting in a strong wind
+  const RAIN_SLANT = 1.1;                              // columns a drop is blown sideways per row in a full wind
+  const SPRAY_DRIFT = 0.07;                            // screen widths per second that a full wind blows the spray
+  const CLOUD_DRIFT = 0.02;                            // how fast the clouds drift in a middling wind
+  const STRETCHES = 4;                                 // a wave crashes on each of these stretches of shore in turn
   const RAIN_FAR = [tone('.', 0), tone(',', 0)];       // tiny drops in the background
   const RAIN_DRIP = tone('.', rgb(196, 214, 228));     // a droplet thrown up where one lands
   const RAIN_RAMP = gradient([[70, 90, 112], [104, 128, 152], [150, 174, 196]], 16);
@@ -412,6 +421,15 @@
       this._initFlock();
       this.rng = mulberry32(this.seed ^ 0x9e3779b9);
       this.t = 0;
+      this.windDir = hash3(this.seed + 180, 0, 0, 0) < 0.5 ? -1 : 1;
+      this.windBase = this._windFor();
+      this.wind = this.windDir * this.windBase;           // signed: + blows to the right; 1 is a full wind
+      this.cloudShift = 0;                                // how far the wind has moved the clouds
+      this.slant = 0;                                     // of the rain: columns to the right per row down
+      this.onSound = null;                                // called with each thing that makes a sound (see _emit)
+      this.srng = mulberry32(this.seed ^ 0x50d5);         // own stream: when the gulls call
+      this.nextCall = 2 + 6 * this.srng();
+      this.swellId = 0;
       this.cols = 0;
       this.rows = 0;
       this.swells = [];
@@ -483,17 +501,26 @@
       this.rock = new Uint8Array(N);
       this.rockTop = new Int32Array(cols).fill(rows);
       this.hitZ = new Float32Array(cols);
+      this.hitForce = new Float32Array(cols);             // how hard waves crash on it: less on smaller rocks
+      this.hitGroup = new Uint8Array(cols);               // its stretch of shore, or after those, which small rock
       for (let x = 0; x < cols; x++) {
         const u = (x + 0.5) / cols;
-        const top = Math.round(rows * (1 - this._rockHeight(u)));
+        const height = this._rockHeight(u), top = Math.round(rows * (1 - height));
+        let highest = Math.max(top, hRow + 2);
+        this.hitForce[x] = 0.6 + 0.4 * smoothstep(0.02, 0.1, height);
+        this.hitGroup[x] = Math.floor(x / cols * STRETCHES);
         for (let y = Math.max(top, hRow + 2); y < rows; y++) this.rock[y * cols + x] = 1;
-        for (const b of this.shore.boulders) {
+        this.shore.boulders.forEach((b, j) => {
           const du = (u - b.u) / b.w;
-          if (Math.abs(du) >= 1) continue;
+          if (Math.abs(du) >= 1) return;
           const bh = b.h * Math.sqrt(1 - du * du) * (0.8 + 0.4 * noise1(s + 5, u * 40));
           const y0 = Math.round((b.v - bh) * rows), y1 = Math.round(b.v * rows);
           for (let y = Math.max(y0, hRow + 2); y <= y1 && y < rows; y++) this.rock[y * cols + x] = 1;
-        }
+          if (Math.max(y0, hRow + 2) >= highest) return;    // a wave meets something else first here
+          highest = Math.max(y0, hRow + 2);
+          this.hitForce[x] = 0.25 + 0.35 * clamp(((b.w - 0.02) / 0.04 + (b.h - 0.025) / 0.05) / 2, 0, 1);   // by its width and height
+          this.hitGroup[x] = STRETCHES + j;
+        });
         for (let y = hRow + 2; y < rows; y++) {
           if (this.rock[y * cols + x]) { this.rockTop[x] = y; break; }
         }
@@ -548,6 +575,8 @@
         breakZ: 9 + A * 16 * (0.6 + 0.6 * r()),     // bigger waves break further out
         b: 2 + r() * 6, k: TAU / (40 + r() * 80), p: r() * TAU, tilt: (r() - 0.5) * 0.08,
         prev: null,
+        id: this.swellId++, broke: false,
+        shore: Array.from({ length: STRETCHES + this.shore.boulders.length }, () => null),   // how it has crashed on each hitGroup
       });
       this.nextSwell = (2.5 + r() * 4) * (1.3 - 0.5 * e);
     }
@@ -590,7 +619,11 @@
     _tick(dt) {
       const cols = this.cols;
       this.t += dt;
-      if (this.gulls || this.flockLeaving) this._flyFlock(dt);
+      this._blow(dt);
+      if (this.gulls || this.flockLeaving) {
+        this._flyFlock(dt);
+        this._callOut(dt);
+      }
       this._fallRain(dt);
 
       this.nextSwell -= dt;
@@ -611,6 +644,11 @@
 
         // a crest crossing a column's rock line throws spray there. Only swells close to the rocks can
         // (a tick moves them less than half a metre), and a crest's shape never changes, just its distance
+        if (!this.rocks && !sw.broke && sw.z < sw.breakZ) {
+          // nothing to crash on: the sound of it breaking out at sea
+          sw.broke = true;
+          if (sw.A * this.surf > 0.05) this._emit('break', sw.A * this.surf, 0.2 + 0.6 * (sw.p / TAU), sw.id);
+        }
         const spread = sw.b + Math.abs(sw.tilt) * 0.8 * this.hitMax;
         if (!this.rocks || sw.z - spread > this.hitMax + 1 || sw.z + spread < this.hitMin - 1) { sw.prev = null; continue; }
         if (!sw.prev) {
@@ -623,6 +661,11 @@
           if (hz && prev[x] > hz && zc <= hz) this._splash(x, sw);
           prev[x] = zc;
         }
+        for (const c of sw.shore) {                         // its spray, once enough has gone up to tell how much
+          if (!c || c.wait <= 0 || (c.wait -= dt) > 0) continue;
+          const size = c.thrown / (c.columns * 6 * this.density * (this.rows / 34));
+          if (size > 0.02) this._emit('spray', size, c.u, sw.id, c.small);
+        }
       }
 
       // spray particles (screen space: u across, v down)
@@ -631,7 +674,7 @@
         const p = ps[i];
         p.vv += 0.9 * dt;
         p.vu *= 1 - 0.6 * dt;
-        p.u += p.vu * dt;
+        p.u += (p.vu + this.wind * SPRAY_DRIFT) * dt;
         p.v += p.vv * dt;
         p.life -= dt;
         if (p.life <= 0 || p.v > 1 || p.u < 0 || p.u >= 1 || (p.vv > 0 && p.v > p.floor)) {
@@ -649,13 +692,20 @@
 
     _splash(x, sw) {
       const r = this.rng, { cols, rows } = this;
-      const power = sw.A * (sw.z < sw.breakZ ? 1 : 0.6) * this.surf;
+      const power = sw.A * (sw.z < sw.breakZ ? 1 : 0.6) * this.surf * this.hitForce[x];
       if (power < 0.05) return;                              // a calm sea just laps at the rocks
       this.washTarget[x] = Math.min(1.5, this.washTarget[x] + power);
       const top = this.rockTop[x] / rows;
       // spray grows with the square of the wave's power, so small waves throw little
       const n = Math.floor(power * power * 6 * this.density * (rows / 34) + r());
       const cap = Math.min(1500, 0.25 * cols * rows);       // hard budget, scaled to the screen
+      const k = this.hitGroup[x], small = k >= STRETCHES;
+      if (!sw.shore[k]) {
+        sw.shore[k] = { u: (x + 0.5) / cols, wait: 0.3, columns: 0, thrown: 0, small };
+        this._emit('crash', power, (x + 0.5) / cols, sw.id, small);
+      }
+      sw.shore[k].columns++;
+      sw.shore[k].thrown += Math.min(n, Math.max(0, cap - this.particles.length));
       for (let i = 0; i < n && this.particles.length < cap; i++) {
         if (r() < 0.22) {
           // a stray droplet: flung off at a random angle, often well to the side, and lands lower down
@@ -679,6 +729,54 @@
       }
     }
 
+    // ------------------------------------------------------------- wind ---
+    // A light breeze under a clear sky, stronger the more cloud there is, with slow gusts. It carries
+    // the clouds and the spray and slants the rain.
+
+    /** The wind's steady strength in this weather, 0 to 1. */
+    _windFor() { return 0.18 + 0.5 * (this.sky ? this.clouds : 0); }
+
+    _blow(dt) {
+      const s = this.seed, t = this.t;
+      this.windBase += (this._windFor() - this.windBase) * Math.min(1, dt * 0.4);
+      const gust = 0.7 * noise1(s + 181, t * 0.09) + 0.3 * noise1(s + 182, t * 0.37);
+      this.wind = this.windDir * Math.min(1, this.windBase * (0.4 + 1.2 * gust));
+      this.cloudShift += CLOUD_DRIFT * (this.windDir * 0.4 + 1.4 * this.wind) * dt;
+      // heavy rain comes with a bit more wind. (Only the rain shows it: rain changes nothing else in the scene)
+      this.slant = RAIN_SLANT * this.wind * (1 + 0.5 * (this.rain ? this.rainAmount : 0));
+    }
+
+    // ------------------------------------------------------------ sound ---
+    // The engine makes no sound itself: it tells onSound what happens, and soundLevels says how loud
+    // the steady sounds are.
+
+    /**
+     * Report a sound: type 'crash' (a wave on a stretch of the shore), 'spray' (thrown up by it), 'break' (a wave
+     * breaking at sea, with the rocks off) or 'gull'; size 0–1; u, where it is across the screen (0–1); which swell; and small,
+     * true on one of the small rocks off the shore.
+     */
+    _emit(type, size, u, swell, small) { if (this.onSound) this.onSound({ type, size: Math.min(1, size), u, swell, small: !!small }); }
+
+    /** How strong the steady sounds are now, each 0 to 1: the rain, the wind and the sea. */
+    soundLevels() {
+      const rain = this.rain ? this.rainAmount : 0, n = this.swells.length;
+      const mean = n ? this.swells.reduce((sum, sw) => sum + sw.A, 0) / n : 0;
+      return {
+        rain,
+        wind: Math.min(1, Math.abs(this.wind) * (1 + 0.5 * rain)),
+        sea: Math.min(1, (0.35 + 0.35 * this.surf) * (0.7 + mean)),
+      };
+    }
+
+    /** Now and then one of the gulls in view calls. */
+    _callOut(dt) {
+      this.nextCall -= dt;
+      if (this.nextCall > 0) return;
+      const r = this.srng, seen = this.flock.filter((b) => b.x >= 0 && b.x < 1);
+      this.nextCall = 3 + 12 * r();
+      if (seen.length) this._emit('gull', 0.4 + 0.6 * r(), seen[Math.floor(r() * seen.length)].x);
+    }
+
     // ------------------------------------------------------------- rain ---
     // Screen space, like the spray. Each drop has its own landing height in the foreground;
     // the lower it lands, the nearer it is, so the faster it falls and the brighter it's drawn.
@@ -690,15 +788,18 @@
       const gloom = !this.rain ? 0 : this.auto || this.weather.rainFade ? Math.min(1, this.rainAmount * 2) : 1;
       this.gloom += (gloom - this.gloom) * Math.min(1, dt * 1.5);
       if (Math.abs(gloom - this.gloom) < 0.001) this.gloom = gloom;
+      // the wind blows the drops sideways, so they start from far enough upwind to reach the whole screen
+      const blown = this.slant * this.rows / this.cols, reach = Math.abs(blown), from = blown > 0 ? -reach : 0;
+      const start = () => from + r() * (1 + reach), more = this.density * (1 + reach);
       if (this.rain) {
-        for (this.rainDue += RAIN_RATE * this.rainAmount * this.density * dt; this.rainDue >= 1; this.rainDue--) {
+        for (this.rainDue += RAIN_RATE * this.rainAmount * more * dt; this.rainDue >= 1; this.rainDue--) {
           const near = r(), speed = 1.3 + 0.7 * near;
-          drops.push({ u: r(), v: -r() * speed * dt, speed, near, land: RAIN_FROM + (1 - RAIN_FROM) * near });
+          drops.push({ u: start(), v: -r() * speed * dt, speed, near, land: RAIN_FROM + (1 - RAIN_FROM) * near });
         }
-        for (this.farDue += RAIN_FAR_RATE * this.rainAmount * this.density * dt; this.farDue >= 1; this.farDue--) {
+        for (this.farDue += RAIN_FAR_RATE * this.rainAmount * more * dt; this.farDue >= 1; this.farDue--) {
           const near = r(), speed = 0.6 + 0.3 * near;
           this.farDrops.push({
-            u: r(), v: -r() * speed * dt, speed, near, tn: RAIN_FAR[r() < 0.5 ? 0 : 1],
+            u: start(), v: -r() * speed * dt, speed, near, tn: RAIN_FAR[r() < 0.5 ? 0 : 1],
             land: HORIZON + 0.04 + (RAIN_FROM - HORIZON - 0.04) * near,
           });
         }
@@ -706,6 +807,7 @@
       const fd = this.farDrops;
       for (let i = fd.length - 1; i >= 0; i--) {
         fd[i].v += fd[i].speed * dt;
+        fd[i].u += fd[i].speed * blown * dt;
         if (fd[i].v >= fd[i].land) { fd[i] = fd[fd.length - 1]; fd.pop(); }
       }
       for (let i = drips.length - 1; i >= 0; i--) {
@@ -718,6 +820,7 @@
       for (let i = drops.length - 1; i >= 0; i--) {
         const d = drops[i];
         d.v += d.speed * dt;
+        d.u += d.speed * blown * dt;
         if (d.v < d.land) continue;
         drops[i] = drops[drops.length - 1];
         drops.pop();
@@ -1243,6 +1346,9 @@
       }
     }
 
+    /** How much of the clouds' colour shows in a row of the sky: 1 high up, fading to HAZE_LEAST just above the horizon. */
+    _clearness(y) { return HAZE_LEAST + (1 - HAZE_LEAST) * smoothstep(0, HAZE_TOP, (this.hRow - 1 - y) / this.hRow); }
+
     /** An overcast cloud deck that bunches up toward the horizon, with the sun or moon behind it. */
     _drawClouds() {
       const { cols, hRow, lit, seed: s, t } = this;
@@ -1254,7 +1360,8 @@
       for (let y = 0; y < hRow; y++) {
         const up = (hRow - y - 0.5) / hRow;                 // 0 at horizon → 1 at top
         const depth = 1 / (up + 0.2), dy = (y + 0.5 - sunY) * 2;   // cells are about twice as tall as wide
-        const xAt = (x) => ((x + 0.5) / cols - 0.5) * depth * 1.4 - t * 0.02;
+        const clear = this._clearness(y);
+        const xAt = (x) => ((x + 0.5) / cols - 0.5) * depth * 1.4 - this.cloudShift;
         field.start(s + 90, depth * 1.1, t * 0.02, xAt(0), xAt(cols - 1));
         for (let x = 0; x < cols; x++) {
           const i = y * cols + x;
@@ -1278,7 +1385,7 @@
               col = mixRgb(col, lit.col, 0.45 * Math.exp(-(d - 1) * (d - 1) / 4) * thin * this.glow);
             }
           }
-          this._put(i, tn, col);
+          this._put(i, tn, mixRgb(HAZE, col, clear));
         }
       }
       this.sunVis = visN ? visSum / visN : 1;
@@ -1403,20 +1510,26 @@
      */
     _drawRain() {
       const { cols, rows, hRow, rock, rocks } = this, { chars, colors } = this.frame;
-      const nCloud = this.sky ? hRow * cols : 0;
+      const nSky = hRow * cols, isDisc = (ch) => ch === SUN_CORE.ch || ch === SUN_RIM.ch;
       const putRain = (i, tn, col) => {
-        // over a cloud the drop only tints it (more where it's thin), keeping the cloud's own character; it shows in full in the gaps
-        if (i < nCloud && chars[i] !== SP) colors[i] = mixRgb(colors[i], col, RAIN_IN_CLOUD[chars[i]]);
+        // over a cloud, the sun or the moon the drop only tints it (a cloud more where it's thin), keeping its own character;
+        // it shows in full in the gaps. The tint fades toward the horizon with the clouds, but not on the sun or moon
+        if (i < nSky && chars[i] !== SP) {
+          const fade = this.sky && !isDisc(chars[i]) ? this._clearness(Math.floor(i / cols)) : 1;
+          colors[i] = mixRgb(colors[i], col, RAIN_IN_CLOUD[chars[i]] * fade);
+        }
         else this._put(i, tn, col);
       };
       for (const d of this.farDrops) {
-        const y = Math.floor(d.v * rows), i = y * cols + Math.floor(d.u * cols);
-        if (y >= 0 && y < rows && y !== hRow && !(rocks && rock[i])) putRain(i, d.tn, shade(RAIN_RAMP, 0.15 + 0.35 * d.near));
+        const x = Math.floor(d.u * cols), y = Math.floor(d.v * rows), i = y * cols + x;
+        if (x >= 0 && x < cols && y >= 0 && y < rows && y !== hRow && !(rocks && rock[i])) putRain(i, d.tn, shade(RAIN_RAMP, 0.15 + 0.35 * d.near));
       }
+      const streak = this.slant > 0.45 ? RAIN_RIGHT : this.slant < -0.45 ? RAIN_LEFT : RAIN, lean = Math.round(this.slant);
       for (const d of this.drops) {
-        const x = Math.floor(d.u * cols), y1 = Math.floor(d.v * rows), y0 = d.near > 0.4 ? y1 - 1 : y1;
+        const x1 = Math.floor(d.u * cols), y1 = Math.floor(d.v * rows), y0 = d.near > 0.4 ? y1 - 1 : y1;
         for (let y = Math.max(0, y0); y <= y1 && y < rows; y++) {
-          if (y !== hRow) putRain(y * cols + x, RAIN, shade(RAIN_RAMP, d.near));
+          const x = x1 - (y1 - y) * lean;
+          if (y !== hRow && x >= 0 && x < cols) putRain(y * cols + x, streak, shade(RAIN_RAMP, d.near));
         }
       }
       for (const p of this.drips) {

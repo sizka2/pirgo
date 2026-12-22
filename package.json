@@ -15,7 +15,7 @@
   "scripts": {
     "start": "node bin/pirgo.js",
     "serve": "npx --yes http-server . -p 8080 -c-1",
-    "test": "node test/smoke.js"
+    "test": "node test/run.js"
   },
   "engines": {
     "node": ">=14"
