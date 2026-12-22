@@ -21,7 +21,7 @@ Options
       --clouds <n>      cloud density, 0–100; turns the sky on             (default 50)
       --no-sun          hide the sun and its shimmer on the water          (default: shown)
       --sun-hue <deg>   colour of the sun and its shimmer, as a hue 0–359  (default: the seed's own,
-                        pinkish red to yellow)
+                        orange-red to yellow)
       --sun-size <n>    size of the sun or moon and its ring of dots in percent,
                         50–300                                       (default 100)
       --real-sun        the sun moves across the sky with this device's clock, from the

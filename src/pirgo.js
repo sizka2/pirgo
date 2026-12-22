@@ -266,7 +266,8 @@
   const MOON_GLINT_COL = rgb(188, 204, 226);
   const MOON_TINT = 0.18;                             // how much of the sun's colour the moon takes on
   const SUN_HUE = 34;                                 // the hue (degrees) of the three sun colours above
-  const SUN_HUE_FROM = 350, SUN_HUE_SPAN = 55;        // a seed's own sun: pinkish red (350°) round to yellow (45°)
+  const SUN_HUE_FROM = 10, SUN_HUE_SPAN = 40;         // a seed's own sun: orange-red (10°) to yellow (50°)
+  const SUN_LOW_HUE = 20;                             // a moving sun reddens as it sinks: degrees of hue lost at the horizon
   const MLG_SPIN = 30;
   const CALM_A_MIN = 0.15, CALM_A_MAX = 0.4;          // swell sizes with waves off (normally 0.3–1)                                // MLG mode: degrees of hue per second
 
@@ -282,6 +283,13 @@
     const [r1, g1, b1] = h < 60 ? [d, x, 0] : h < 120 ? [x, d, 0] : h < 180 ? [0, d, x] : h < 240 ? [0, x, d] : h < 300 ? [x, 0, d] : [d, 0, x];
     return rgb(Math.round((r1 + m) * 255), Math.round((g1 + m) * 255), Math.round((b1 + m) * 255));
   }
+
+  /** The sun's three colours at a hue: its disc, the disc's centre and the glints on the water. */
+  function sunColours(hue) {
+    const shift = hue - SUN_HUE;
+    return { col: rotateHue(SUN_COL, shift), core: rotateHue(SUN_CORE_COL, shift), glint: rotateHue(GLINT_COL, shift) };
+  }
+
   const ROCK_RAMP = gradient([[42, 40, 39], [56, 53, 51], [70, 66, 62], [86, 81, 76]], 24);
   const SHORE_RAMP = gradient([[132, 124, 114], [156, 147, 135], [180, 171, 158]], 16);
   const SPRAY_RAMP = gradient([[150, 168, 178], [190, 204, 212], [222, 230, 234], [248, 250, 251]], 24);
@@ -340,7 +348,8 @@
      * @param {number} [opts.warmup=3]      seconds simulated up front so the sea starts busy
      * @param {boolean} [opts.sun=false]    a faint sun in the sky, with shimmer on the water below it
      * @param {number}  [opts.sunHue]       hue of the sun and its reflection, in degrees (0–359);
-     *                                      by default the seed picks one from pinkish red to yellow (350°–45°)
+     *                                      by default the seed picks one from orange-red to yellow (10°–50°).
+     *                                      A sun that moves with the time loses up to 20° near the horizon
      * @param {number}  [opts.sunSize=1]    size of the sun or moon and its ring of dots, 0.5–3 times the normal size
      * @param {boolean} [opts.realSun=false] while the sun is on, move it across the sky with the device's clock,
      *                                      from the date's sunrise to its sunset; at night a moon crosses instead
@@ -370,7 +379,7 @@
       this.sunU = 0.25 + 0.5 * sr();                      // across the screen
       this.sunUp = 0.35 + 0.3 * sr();                     // height above the horizon, as a share of the sky
       this.sunVis = 1;
-      this.defaultSunHue = Math.round(SUN_HUE_FROM + SUN_HUE_SPAN * sr()) % 360;   // after the position: those stay put
+      this.defaultSunHue = Math.round(SUN_HUE_FROM + SUN_HUE_SPAN * sr());   // after the position: those stay put
       this.setSunHue(opts.sunHue);
       this.setSunSize(opts.sunSize);
       this.latitude = opts.latitude;
@@ -900,10 +909,10 @@
 
     _hue(deg) {
       this.sunHue = ((deg % 360) + 360) % 360;
-      const shift = this.sunHue - SUN_HUE;
-      this.sunCol = rotateHue(SUN_COL, shift);
-      this.sunCoreCol = rotateHue(SUN_CORE_COL, shift);
-      this.glintCol = rotateHue(GLINT_COL, shift);
+      const c = sunColours(this.sunHue);
+      this.sunCol = c.col;
+      this.sunCoreCol = c.core;
+      this.glintCol = c.glint;
       // the moon stays pale, with a faint cast of the same colour
       this.moonCol = mixRgb(MOON_COL, this.sunCol, MOON_TINT);
       this.moonCoreCol = mixRgb(MOON_CORE_COL, this.sunCoreCol, MOON_TINT);
@@ -915,7 +924,8 @@
     /**
      * Whichever of the sun and moon is up: its colours, how strongly it lights its surroundings (power,
      * 0–1), where it is (u across the screen, up = height as a share of the sky), its radius r in columns,
-     * and low: 0 normally, → 1 as it nears the horizon when it moves with the time: its reflection is strongest there.
+     * and low: 0 normally, → 1 as it nears the horizon when it moves with the time: its reflection is strongest there,
+     * and the sun's hue is up to 20° lower (redder, for a sun of the usual colours).
      */
     _light() {
       const { cols, hRow, sunU: u, sunUp: up } = this;
@@ -935,6 +945,7 @@
       light.power *= smoothstep(hidden, hidden * 0.2, light.up);   // brightens as the disc comes into view
       light.low = 1 - smoothstep(0, 0.65, light.up);
       light.water = 0.6 + 1.1 * light.low;
+      if (!night) Object.assign(light, sunColours(this.sunHue - SUN_LOW_HUE * light.low));
       return light;
     }
 

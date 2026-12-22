@@ -129,12 +129,12 @@ for (const seed of [1, 42, 'cliffs']) {
   b.setSunHue(-10); assert.strictEqual(b.sunHue, 350, 'hue wraps around');
 }
 
-// each seed picks its own sun hue, from pinkish red (350°) round to yellow (45°), without moving anything else
+// each seed picks its own sun hue, from orange-red (10°) to yellow (50°), without moving anything else
 {
   const hues = new Set();
   for (let seed = 0; seed < 300; seed++) {
     const sc = Pirgo.createScene({ seed, cols: 20, rows: 10, warmup: 0 });
-    assert.ok(sc.sunHue >= 350 || sc.sunHue <= 45, 'seed hue out of range: ' + sc.sunHue);
+    assert.ok(sc.sunHue >= 10 && sc.sunHue <= 50, 'seed hue out of range: ' + sc.sunHue);
     assert.strictEqual(sc.sunHue, sc.defaultSunHue);
     assert.strictEqual(Pirgo.createScene({ seed, cols: 20, rows: 10, warmup: 0 }).sunHue, sc.sunHue, 'same seed, same hue');
     hues.add(sc.sunHue);
@@ -295,6 +295,28 @@ for (const seed of [1, 42, 'cliffs']) {
   }
 }
 
+// a sun that moves with the time loses up to 20° of hue on its way down to the horizon; the chosen hue stays as it was
+{
+  const hueOf = (c) => {                                // for colours between red and yellow, or just short of red
+    const r = c >> 16, g = c >> 8 & 255, b = c & 255;
+    return 60 * (g - b) / (r - Math.min(g, b));
+  };
+  for (const sunHue of [10, 34, 50]) {
+    const sc = Pirgo.createScene({ seed: 7, cols: 140, rows: 40, warmup: 0, sun: true, sunHue, timeOfDay: 12, latitude: 40, clock: () => new Date(2026, 5, 21) });
+    const { sunrise, sunset } = sc.sunNow(), noon = (sunrise + sunset) / 2, drops = [];
+    for (let k = 0; k <= 20; k++) {
+      sc.setTimeOfDay(noon + (sunset - 0.02 - noon) * k / 20);
+      const l = sc._light();
+      drops.push(sunHue - hueOf(l.col));
+      for (const [c, base] of [[l.core, sc.sunCoreCol], [l.glint, sc.glintCol]]) assert.ok(Math.abs(hueOf(base) - hueOf(c) - drops[k]) < 2, 'the centre and the reflection shift with the disc');
+    }
+    assert.ok(Math.abs(drops[0]) < 1, 'no shift high in the sky: ' + drops[0]);
+    assert.ok(Math.abs(drops[20] - 20) < 1, '20° at the horizon: ' + drops[20]);
+    for (let k = 1; k <= 20; k++) assert.ok(drops[k] > drops[k - 1] - 0.8, 'the lower, the redder: ' + drops);
+    assert.strictEqual(sc.sunHue, sunHue);
+  }
+}
+
 // time of day: the sun crosses by day and the moon by night, with a short empty gap at each change-over
 for (const [month, lat] of [[2, 40], [5, 52], [11, 52], [11, -35]]) {
   const sc = Pirgo.createScene({ seed: 7, cols: 140, rows: 40, sky: false, warmup: 0, sun: true, realSun: true, latitude: lat, clock: () => new Date(2026, month, 20, 12) });
@@ -302,7 +324,7 @@ for (const [month, lat] of [[2, 40], [5, 52], [11, 52], [11, -35]]) {
   for (let m = 0; m < 1440; m++) {
     sc.setTimeOfDay(((720 + m) % 1440) / 60);
     if (m === 0) assert.strictEqual(sc.realSun, false, 'setting a time stops following the clock');
-    const l = sc._light(), what = !l.shining ? 'none' : l.col === sc.sunCol ? 'sun' : 'moon';
+    const l = sc._light(), what = !l.shining ? 'none' : l.col === sc.moonCol ? 'moon' : 'sun';
     let run = runs[runs.length - 1];
     if (!run || run.what !== what) runs.push(run = { what, n: 0, u: [], up: [], water: [] });
     run.n++; run.u.push(l.u); run.up.push(l.up); run.water.push(l.water);
