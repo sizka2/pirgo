@@ -32,6 +32,17 @@
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
 
+  // The sea needs exp(-q²), the profile of a wave, for every swell in every cell. Reading it from a
+  // table, blended between entries, is faster than Math.exp and within 0.00001 of it.
+  const BELL_STEPS = 256, BELL_MAX = 3;
+  const BELL = Float64Array.from({ length: BELL_MAX * BELL_STEPS + 2 }, (_, i) => Math.exp(-((i / BELL_STEPS) ** 2)));
+
+  /** exp(-q²) for q from 0 to BELL_MAX. */
+  function bell(q) {
+    const f = q * BELL_STEPS, i = f | 0, a = BELL[i];
+    return a + (BELL[i + 1] - a) * (f - i);
+  }
+
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -1144,8 +1155,8 @@
             const d = zc < zn ? zn - zc : zc > zf ? zc - zf : 0;
             const behind = zm > zc;                           // row lies seaward of the crest
             const q = d / (behind ? back[j] : front[j]);
-            if (q > 3) continue;
-            const sw = active[j], g = d === 0 ? 1 : Math.exp(-q * q);
+            if (q > BELL_MAX) continue;
+            const sw = active[j], g = d === 0 ? 1 : bell(q);
             val = Math.max(val, g * sw.A * bright * cover + 0.05);
             if (g > 0.35) cap = Math.max(cap, this._whitecap(sw, X, zc) * g);
             // breaking builds up over ~8 m of travel, and starts in patches along the crest
@@ -1172,7 +1183,7 @@
             const dx = (x + 0.5 - sunCol) / glintW;
             if (dx * dx < 6) {
               const tw = noise3c(nGlint, i, s + 110, X * 0.8, zm * 1.4, glintZ);     // fast flicker
-              glint = smoothstep(glintLo, glintHi, tw + 0.25 * val) * Math.exp(-dx * dx) * sunVis * glow * lit.water;
+              glint = smoothstep(glintLo, glintHi, tw + 0.25 * val) * bell(Math.abs(dx)) * sunVis * glow * lit.water;
               if (glint > 0.15 && k < 2) k = 2;                // a glint shows even on flat water
             }
           }
